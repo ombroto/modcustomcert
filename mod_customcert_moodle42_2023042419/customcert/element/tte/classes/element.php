@@ -49,11 +49,6 @@ class element extends \mod_customcert\element {
         $mform->addRule('nik', get_string('required'), 'required', null, 'client');
         $mform->addHelpButton('nik', 'nik', 'customcertelement_tte');
 
-        $mform->addElement('passwordunmask', 'passphrase', get_string('passphrase', 'customcertelement_tte'));
-        $mform->setType('passphrase', PARAM_RAW);
-        $mform->addRule('passphrase', get_string('required'), 'required', null, 'client');
-        $mform->addHelpButton('passphrase', 'passphrase', 'customcertelement_tte');
-
         $tampilanoptions = [
             'invisible' => get_string('tampilaninvisible', 'customcertelement_tte'),
             'visible' => get_string('tampilanvisible', 'customcertelement_tte'),
@@ -61,7 +56,28 @@ class element extends \mod_customcert\element {
         $mform->addElement('select', 'tampilan', get_string('tampilan', 'customcertelement_tte'), $tampilanoptions);
         $mform->setDefault('tampilan', 'invisible');
 
+        \mod_customcert\element_helper::render_form_element_width($mform);
+        \mod_customcert\element_helper::render_form_element_height($mform);
+        $mform->setDefault('width', 30);
+        $mform->setDefault('height', 30);
+
         parent::render_form_elements($mform);
+    }
+
+    /**
+     * Performs validation on the element values.
+     *
+     * @param array $data the submitted data
+     * @param array $files the submitted files
+     * @return array the validation errors
+     */
+    public function validate_form_elements($data, $files) {
+        $errors = parent::validate_form_elements($data, $files);
+
+        $errors += \mod_customcert\element_helper::validate_form_element_width($data, false);
+        $errors += \mod_customcert\element_helper::validate_form_element_height($data, false);
+
+        return $errors;
     }
 
     /**
@@ -72,10 +88,22 @@ class element extends \mod_customcert\element {
      * @return string the json encoded array
      */
     public function save_unique_data($data) {
+        // The passphrase deliberately does not appear here. It belongs to the
+        // signing official and lives encrypted in customcert_tte_signer, out of
+        // reach of load_template.php which copies this column verbatim.
+        $existing = signer_store::get_by_element((int) $this->get_id());
+        $olddata = json_decode((string) $this->get_data());
+        $oldnik = $olddata->nik ?? null;
+
+        if ($existing && $oldnik !== null && $oldnik !== $data->nik) {
+            // The stored passphrase belongs to the NIK that was there before.
+            signer_store::invalidate((int) $this->get_id());
+        }
+
         return json_encode([
             'nik' => $data->nik,
-            'passphrase' => $data->passphrase,
             'tampilan' => $data->tampilan,
+            'height' => !empty($data->height) ? (int) $data->height : 0,
         ]);
     }
 
@@ -91,11 +119,13 @@ class element extends \mod_customcert\element {
             $element = $mform->getElement('nik');
             $element->setValue($ttedata->nik);
 
-            $element = $mform->getElement('passphrase');
-            $element->setValue($ttedata->passphrase);
-
             $element = $mform->getElement('tampilan');
             $element->setValue($ttedata->tampilan);
+
+            if (!empty($ttedata->height)) {
+                $element = $mform->getElement('height');
+                $element->setValue($ttedata->height);
+            }
         }
 
         parent::definition_after_data($mform);
@@ -129,6 +159,17 @@ class element extends \mod_customcert\element {
     public function render_html() {
         return \mod_customcert\element_helper::render_html_content($this,
             get_string('previewplaceholder', 'customcertelement_tte'));
+    }
+
+    /**
+     * Removes the signer row along with the element itself.
+     *
+     * @return bool true if the deletion succeeded
+     */
+    public function delete() {
+        signer_store::delete_for_element((int) $this->get_id());
+
+        return parent::delete();
     }
 
     /**
