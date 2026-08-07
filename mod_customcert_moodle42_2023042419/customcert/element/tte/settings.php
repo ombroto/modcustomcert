@@ -39,3 +39,7 @@ $settings->add(new admin_setting_configtext('customcertelement_tte/apiusername',
 $settings->add(new admin_setting_configpasswordunmask('customcertelement_tte/apipassword',
     get_string('apipassword', 'customcertelement_tte'),
     get_string('apipassword_desc', 'customcertelement_tte'), ''));
+
+$settings->add(new admin_setting_configtext('customcertelement_tte/tokenexpirydays',
+    get_string('tokenexpirydays', 'customcertelement_tte'),
+    get_string('tokenexpirydays_desc', 'customcertelement_tte'), 7, PARAM_INT));
