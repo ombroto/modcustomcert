@@ -1,0 +1,105 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Tests for the TTE API client.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+use advanced_testcase;
+
+/**
+ * Tests for the TTE API client.
+ *
+ * @package    customcertelement_tte
+ * @covers     \customcertelement_tte\api_client
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class api_client_test extends advanced_testcase {
+
+    /** @var array a valid signer_info payload. */
+    const SIGNER = ['nik' => '3175000000000001', 'passphrase' => 'rahasia123', 'tampilan' => 'invisible'];
+
+    /**
+     * A response carrying a PDF body comes back as the signed document.
+     */
+    public function test_sign_pdf_returns_pdf_body(): void {
+        $this->resetAfterTest();
+        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
+
+        \curl::mock_response('%PDF-1.4 signed');
+
+        $result = api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER);
+
+        $this->assertStringStartsWith('%PDF', $result);
+    }
+
+    /**
+     * A base64 PDF wrapped in json is unwrapped rather than handed back as text.
+     */
+    public function test_sign_pdf_unwraps_json_payload(): void {
+        $this->resetAfterTest();
+        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
+
+        \curl::mock_response(json_encode(['data' => base64_encode('%PDF-1.4 signed')]));
+
+        $result = api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER);
+
+        $this->assertEquals('%PDF-1.4 signed', $result);
+    }
+
+    /**
+     * A response that is neither a PDF nor a recognised json wrapper is refused.
+     */
+    public function test_sign_pdf_rejects_unknown_response(): void {
+        $this->resetAfterTest();
+        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
+
+        \curl::mock_response('something went wrong');
+
+        $this->expectException(\moodle_exception::class);
+        api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER);
+    }
+
+    /**
+     * Signing without a configured endpoint fails before any request is attempted.
+     */
+    public function test_sign_pdf_requires_configured_url(): void {
+        $this->resetAfterTest();
+        set_config('apiurl', '', 'customcertelement_tte');
+
+        $this->expectException(\moodle_exception::class);
+        api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER);
+    }
+
+    /**
+     * Verifying a passphrase succeeds quietly when the service signs the throwaway PDF.
+     */
+    public function test_verify_passphrase_accepts_a_signed_response(): void {
+        $this->resetAfterTest();
+        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
+
+        \curl::mock_response('%PDF-1.4 signed');
+
+        api_client::verify_passphrase('3175000000000001', 'rahasia123');
+
+        $this->expectNotToPerformAssertions();
+    }
+}

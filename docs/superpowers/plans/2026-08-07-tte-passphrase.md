@@ -1851,7 +1851,7 @@ class api_client_test extends advanced_testcase {
 }
 ```
 
-Catatan: `\curl::mock_response()` mengganti badan respons tapi tidak menyetel `http_code`, sehingga `get_info()['http_code']` tetap 0 dan pemeriksaan `$httpcode < 200` akan menolak semuanya. Kalau tes ini nanti gagal karena itu, longgarkan pemeriksaan di `api_client::sign_pdf()` menjadi `if ($httpcode !== 0 && ($httpcode < 200 || $httpcode >= 300))` — nol berarti tidak ada informasi kode status, bukan kegagalan, karena kegagalan transport yang sesungguhnya sudah tertangkap lewat errno di Task 2.
+Catatan: `\curl::mock_response()` menyetel `$this->info = ['http_code' => 200]` (lihat `lib/filelib.php` di dalam `curl::request()`), jadi pemeriksaan kode status di `api_client::sign_pdf()` tidak perlu dilonggarkan. Perlu diingat juga bahwa antriannya LIFO — `array_pop`, bukan `array_shift` — jadi kalau satu tes mengantre lebih dari satu respons, urutannya terbalik.
 
 - [ ] **Step 4: Periksa sintaks tanpa menjalankan tes**
 

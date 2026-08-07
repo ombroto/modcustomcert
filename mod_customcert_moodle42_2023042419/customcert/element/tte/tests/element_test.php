@@ -1,0 +1,181 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Tests for the TTE element.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+use advanced_testcase;
+use stdClass;
+
+/**
+ * Tests for the TTE element.
+ *
+ * @package    customcertelement_tte
+ * @covers     \customcertelement_tte\element
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class element_test extends advanced_testcase {
+
+    /**
+     * Builds an element instance backed by a real customcert_elements row.
+     *
+     * @param array $data the tte data to store as json
+     * @param int $width the element width in mm
+     * @return element
+     */
+    protected function build_element(array $data, int $width = 30): element {
+        global $DB;
+
+        $record = new stdClass();
+        $record->pageid = 1;
+        $record->name = 'TTE';
+        $record->element = 'tte';
+        $record->data = json_encode($data);
+        $record->width = $width;
+        $record->alignment = 'L';
+        $record->timecreated = time();
+        $record->timemodified = time();
+        $record->id = $DB->insert_record('customcert_elements', $record);
+
+        return new element($record);
+    }
+
+    /**
+     * The passphrase must never be written back into the element's data column.
+     */
+    public function test_save_unique_data_omits_passphrase(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+
+        $formdata = new stdClass();
+        $formdata->nik = '3175000000000001';
+        $formdata->tampilan = 'visible';
+        $formdata->height = 40;
+
+        $json = json_decode($element->save_unique_data($formdata), true);
+
+        $this->assertArrayNotHasKey('passphrase', $json);
+        $this->assertEquals(40, $json['height']);
+        $this->assertEquals('visible', $json['tampilan']);
+    }
+
+    /**
+     * Changing the NIK throws away the passphrase, which belonged to the old one.
+     */
+    public function test_changing_nik_invalidates_passphrase(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+        $record = signer_store::ensure_row($element->get_id());
+        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+
+        $formdata = new stdClass();
+        $formdata->nik = '3175000000000002';
+        $formdata->tampilan = 'invisible';
+        $formdata->height = 30;
+        $element->save_unique_data($formdata);
+
+        $after = signer_store::get_by_element($element->get_id());
+        $this->assertEquals(signer_store::STATUS_PENDING, $after->status);
+        $this->assertNull($after->passphrase);
+        $this->assertTrue(signer_store::token_is_live($after));
+    }
+
+    /**
+     * Keeping the same NIK leaves a verified passphrase alone.
+     */
+    public function test_same_nik_keeps_passphrase(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+        $record = signer_store::ensure_row($element->get_id());
+        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+
+        $formdata = new stdClass();
+        $formdata->nik = '3175000000000001';
+        $formdata->tampilan = 'visible';
+        $formdata->height = 30;
+        $element->save_unique_data($formdata);
+
+        $this->assertEquals('rahasia123', signer_store::get_passphrase($element->get_id()));
+    }
+
+    /**
+     * Issuing a certificate before the official has supplied a passphrase must fail loudly.
+     */
+    public function test_get_signer_info_throws_when_not_verified(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+        signer_store::ensure_row($element->get_id());
+
+        $this->expectException(\moodle_exception::class);
+        $element->get_signer_info();
+    }
+
+    /**
+     * Once verified, the signer info carries the decrypted passphrase through.
+     */
+    public function test_get_signer_info_returns_decrypted_passphrase(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 30]);
+        $record = signer_store::ensure_row($element->get_id());
+        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+
+        $info = $element->get_signer_info();
+
+        $this->assertEquals('3175000000000001', $info['nik']);
+        $this->assertEquals('rahasia123', $info['passphrase']);
+        $this->assertEquals('visible', $info['tampilan']);
+    }
+
+    /**
+     * The drag-and-drop box takes its size from the element settings.
+     */
+    public function test_render_html_uses_configured_box_size(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 20], 55);
+
+        $html = $element->render_html();
+
+        $this->assertStringContainsString('width: 55mm', $html);
+        $this->assertStringContainsString('height: 20mm', $html);
+        $this->assertStringContainsString('dashed', $html);
+    }
+
+    /**
+     * An element with no size set still gets a usable square.
+     */
+    public function test_render_html_falls_back_to_a_square(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible'], 0);
+
+        $html = $element->render_html();
+
+        $this->assertStringContainsString('width: 30mm', $html);
+        $this->assertStringContainsString('height: 30mm', $html);
+    }
+}
