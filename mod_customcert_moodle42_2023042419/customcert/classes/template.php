@@ -333,6 +333,9 @@ class template {
 
             $filename = clean_filename($filename . '.pdf');
             // Loop through the pages and display their content.
+            // If a TTE (electronic signature) element is found, remember it so the
+            // complete document can be sent for signing once all pages are rendered.
+            $ttesigner = null;
             foreach ($pages as $page) {
                 // Add the page to the PDF.
                 if ($page->width > $page->height) {
@@ -349,6 +352,9 @@ class template {
                         // Get an instance of the element class.
                         if ($e = \mod_customcert\element_factory::get_element_instance($element)) {
                             $e->render($pdf, $preview, $user);
+                            if ($e instanceof \customcertelement_tte\element) {
+                                $ttesigner = $e;
+                            }
                         }
                     }
                 }
@@ -360,6 +366,23 @@ class template {
                 if ($userlang != $customcert->language) {
                     mod_customcert_force_current_language($userlang);
                 }
+            }
+
+            // A TTE element makes the certificate legally signed: the document has to
+            // go through the external signing service before it can be handed out.
+            // Skip this while previewing the template so designing it doesn't burn real
+            // signatures - the TTE element already draws a placeholder for that case.
+            if ($ttesigner && !$preview) {
+                $pdfcontent = $pdf->Output('', 'S');
+                $signedcontent = \customcertelement_tte\api_client::sign_pdf(
+                    $pdfcontent, $filename, $ttesigner->get_signer_info());
+
+                if ($return) {
+                    return $signedcontent;
+                }
+
+                certificate::send_pdf_content($signedcontent, $filename, $deliveryoption);
+                return;
             }
 
             if ($return) {

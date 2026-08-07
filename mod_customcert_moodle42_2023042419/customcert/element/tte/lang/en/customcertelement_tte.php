@@ -1,0 +1,42 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Strings for component 'customcertelement_tte', language 'en'.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+$string['apipassword'] = 'API password';
+$string['apipassword_desc'] = 'The Basic Auth password for the TTE signing service account.';
+$string['apisettingsheading'] = 'TTE signing service connection';
+$string['apisettingsheading_desc'] = 'These settings are shared by every TTE element on every certificate template on this site.';
+$string['apiurl'] = 'API base URL';
+$string['apiurl_desc'] = 'The base URL of the TTE signing service, e.g. http://10.118.0.37';
+$string['apiusername'] = 'API username';
+$string['apiusername_desc'] = 'The Basic Auth username for the TTE signing service account.';
+$string['nik'] = 'Signer NIK';
+$string['nik_help'] = 'The NIK (Indonesian national ID number) of the official whose registered electronic certificate will be used to sign this certificate.';
+$string['passphrase'] = 'Signer passphrase';
+$string['passphrase_help'] = 'The passphrase for the signer\'s electronic certificate, as registered with the TTE signing service.';
+$string['pluginname'] = 'TTE (electronic signature)';
+$string['previewplaceholder'] = '[TTE: certificate will be electronically signed here]';
+$string['privacy:metadata'] = 'The TTE plugin does not store any personal data belonging to the certificate recipient.';
+$string['signfailed'] = 'Signing the certificate via the TTE service failed: {$a}';
+$string['tampilan'] = 'Signature appearance';
+$string['tampilaninvisible'] = 'Invisible';
+$string['tampilanvisible'] = 'Visible';

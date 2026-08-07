@@ -1,0 +1,117 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Client for the external TTE (electronic signature) signing service.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+/**
+ * Client for the external TTE (electronic signature) signing service.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class api_client {
+
+    /**
+     * Sends a PDF to the TTE signing service and returns the signed PDF.
+     *
+     * @param string $pdfcontent the raw, unsigned PDF bytes
+     * @param string $filename the filename to send the PDF as
+     * @param array $signerinfo ['nik' => string, 'passphrase' => string, 'tampilan' => 'visible'|'invisible']
+     * @return string the signed PDF bytes
+     * @throws \moodle_exception if the signing request fails or the response cannot be understood
+     */
+    public static function sign_pdf(string $pdfcontent, string $filename, array $signerinfo): string {
+        global $CFG;
+
+        require_once($CFG->libdir . '/filelib.php');
+
+        $apiurl = trim((string) get_config('customcertelement_tte', 'apiurl'));
+        $username = (string) get_config('customcertelement_tte', 'apiusername');
+        $password = (string) get_config('customcertelement_tte', 'apipassword');
+
+        if (empty($apiurl)) {
+            throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
+                get_string('apiurl', 'customcertelement_tte') . ' is not configured');
+        }
+
+        $tmpdir = make_request_directory();
+        $tmpfile = $tmpdir . '/' . clean_filename($filename !== '' ? $filename : 'certificate.pdf');
+        file_put_contents($tmpfile, $pdfcontent);
+
+        $curl = new \curl();
+        $curl->setopt([
+            'CURLOPT_USERPWD' => $username . ':' . $password,
+        ]);
+
+        $params = [
+            'file' => new \CURLFile($tmpfile, 'application/pdf', basename($tmpfile)),
+            'nik' => $signerinfo['nik'] ?? '',
+            'passphrase' => $signerinfo['passphrase'] ?? '',
+            'tampilan' => $signerinfo['tampilan'] ?? 'invisible',
+        ];
+
+        $response = $curl->post(rtrim($apiurl, '/') . '/api/sign/pdf', $params);
+
+        if ($curl->get_errno()) {
+            throw new \moodle_exception('signfailed', 'customcertelement_tte', '', $curl->error);
+        }
+
+        $info = $curl->get_info();
+        $httpcode = (int) ($info['http_code'] ?? 0);
+        if ($httpcode < 200 || $httpcode >= 300) {
+            throw new \moodle_exception('signfailed', 'customcertelement_tte', '', "HTTP $httpcode: " . $response);
+        }
+
+        return self::extract_signed_pdf($response, $info['content_type'] ?? '');
+    }
+
+    /**
+     * Pulls the signed PDF bytes out of a TTE service response, whether the
+     * service responds with the raw PDF or a JSON payload wrapping it.
+     *
+     * @param string $response the raw HTTP response body
+     * @param string $contenttype the Content-Type header of the response
+     * @return string the signed PDF bytes
+     * @throws \moodle_exception if the response format is not recognised
+     */
+    private static function extract_signed_pdf(string $response, string $contenttype): string {
+        if (str_starts_with($response, '%PDF') || strpos($contenttype, 'application/pdf') !== false) {
+            return $response;
+        }
+
+        $decoded = json_decode($response, true);
+        if (is_array($decoded)) {
+            foreach (['data', 'file', 'result', 'pdf'] as $key) {
+                if (!empty($decoded[$key]) && is_string($decoded[$key])) {
+                    $binary = base64_decode($decoded[$key], true);
+                    if ($binary !== false && str_starts_with($binary, '%PDF')) {
+                        return $binary;
+                    }
+                }
+            }
+        }
+
+        throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
+            'Unexpected response format from TTE service');
+    }
+}

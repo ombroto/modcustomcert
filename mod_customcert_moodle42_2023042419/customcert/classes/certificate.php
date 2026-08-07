@@ -253,6 +253,54 @@ class certificate {
     }
 
     /**
+     * Sends already-built PDF bytes straight to the browser.
+     *
+     * Mirrors TCPDF's own Output('I'/'D') header sequence. This exists
+     * because a TTE-signed PDF is no longer inside the \pdf/TCPDF object
+     * (its bytes were replaced by the externally-signed copy), so
+     * $pdf->Output() can't be reused to deliver it.
+     *
+     * @param string $content the raw PDF bytes to send
+     * @param string $filename the filename to send the PDF as
+     * @param string $deliveryoption self::DELIVERY_OPTION_INLINE or self::DELIVERY_OPTION_DOWNLOAD
+     * @return void
+     */
+    public static function send_pdf_content(string $content, string $filename, string $deliveryoption): void {
+        if (ob_get_contents()) {
+            throw new \moodle_exception('Some data has already been output, can\'t send PDF file');
+        }
+
+        if ($deliveryoption === self::DELIVERY_OPTION_DOWNLOAD) {
+            header('Content-Description: File Transfer');
+        }
+        header('Cache-Control: private, must-revalidate, post-check=0, pre-check=0, max-age=1');
+        header('Pragma: public');
+        header('Expires: Sat, 26 Jul 1997 05:00:00 GMT');
+        header('Last-Modified: ' . gmdate('D, d M Y H:i:s') . ' GMT');
+
+        if ($deliveryoption === self::DELIVERY_OPTION_DOWNLOAD) {
+            if (strpos(php_sapi_name(), 'cgi') === false) {
+                header('Content-Type: application/force-download');
+                header('Content-Type: application/octet-stream', false);
+                header('Content-Type: application/download', false);
+                header('Content-Type: application/pdf', false);
+            } else {
+                header('Content-Type: application/pdf');
+            }
+            header('Content-Disposition: attachment; filename="' . rawurlencode(basename($filename)) . '"; ' .
+                'filename*=UTF-8\'\'' . rawurlencode(basename($filename)));
+            header('Content-Transfer-Encoding: binary');
+        } else {
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: inline; filename="' . rawurlencode(basename($filename)) . '"; ' .
+                'filename*=UTF-8\'\'' . rawurlencode(basename($filename)));
+        }
+
+        echo $content;
+        exit();
+    }
+
+    /**
      * Download all certificate issues.
      *
      * @param template $template
@@ -275,7 +323,12 @@ class certificate {
             foreach ($issues as $issue) {
                 $userfullname = str_replace(' ', '_', mb_strtolower(format_text(fullname($issue), FORMAT_PLAIN)));
                 $pdfname = $userfullname . DIRECTORY_SEPARATOR . 'certificate.pdf';
-                $filecontents = $template->generate_pdf(false, $issue->id, true);
+                try {
+                    $filecontents = $template->generate_pdf(false, $issue->id, true);
+                } catch (\moodle_exception $e) {
+                    debugging('Skipping certificate for issue ' . $issue->id . ': ' . $e->getMessage());
+                    continue;
+                }
                 $ziparchive->add_file_from_string($pdfname, $filecontents);
             }
             $ziparchive->close();
@@ -324,7 +377,12 @@ class certificate {
                     $ctname = str_replace(' ', '_', mb_strtolower($template->get_name()));
                     $userfullname = str_replace(' ', '_', mb_strtolower($issue->fullname));
                     $pdfname = $userfullname . DIRECTORY_SEPARATOR . $ctname . '_' . 'certificate.pdf';
-                    $filecontents = $template->generate_pdf(false, $issue->userid, true);
+                    try {
+                        $filecontents = $template->generate_pdf(false, $issue->userid, true);
+                    } catch (\moodle_exception $e) {
+                        debugging('Skipping certificate for issue ' . $issue->id . ': ' . $e->getMessage());
+                        continue;
+                    }
                     $ziparchive->add_file_from_string($pdfname, $filecontents);
                 }
                 $ziparchive->close();

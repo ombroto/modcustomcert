@@ -112,7 +112,12 @@ class email_certificate_task extends \core\task\adhoc_task {
         $template->name = $customcert->templatename;
         $template->contextid = $customcert->contextid;
         $template = new \mod_customcert\template($template);
-        $filecontents = $template->generate_pdf(false, $user->id, true);
+        try {
+            $filecontents = $template->generate_pdf(false, $user->id, true);
+        } catch (\moodle_exception $e) {
+            debugging('Skipping certificate email for issue ' . $issueid . ': ' . $e->getMessage());
+            return;
+        }
 
         // Set the name of the file we are going to send.
         $filename = $courseshortname . '_' . $certificatename;
