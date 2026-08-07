@@ -58,7 +58,10 @@ class api_client {
         $tmpfile = $tmpdir . '/' . clean_filename($filename !== '' ? $filename : 'certificate.pdf');
         file_put_contents($tmpfile, $pdfcontent);
 
-        $curl = new \curl();
+        // The endpoint is a site-admin-only setting, not a user-supplied URL, so the
+        // cURL security blocklist does not apply - it would otherwise reject the
+        // internal/private addresses these signing services are normally hosted on.
+        $curl = new \curl(['ignoresecurity' => true]);
         $curl->setopt([
             'CURLOPT_USERPWD' => $username . ':' . $password,
         ]);
