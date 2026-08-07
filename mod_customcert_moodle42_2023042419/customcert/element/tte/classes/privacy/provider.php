@@ -26,9 +26,11 @@ namespace customcertelement_tte\privacy;
 /**
  * Privacy Subsystem for customcertelement_tte implementing null_provider.
  *
- * The NIK and passphrase stored by this element belong to the certificate
- * signer (an official), not the certificate recipient, so there is no
- * personal data of Moodle users to export or delete here.
+ * The NIK stored on the element and the passphrase stored in
+ * customcert_tte_signer both belong to the certificate signer - an official
+ * identified by NIK who need not have a Moodle account - rather than to the
+ * certificate recipient, so there is no personal data of Moodle users to
+ * export or delete here.
  *
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
