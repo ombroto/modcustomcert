@@ -61,6 +61,10 @@ class element extends \mod_customcert\element {
         $mform->setDefault('width', 30);
         $mform->setDefault('height', 30);
 
+        $mform->addElement('static', 'ttestatus',
+            get_string('passphrasestatus', 'customcertelement_tte'), $this->render_status_panel());
+        $mform->addHelpButton('ttestatus', 'passphrasestatus', 'customcertelement_tte');
+
         parent::render_form_elements($mform);
     }
 
@@ -78,6 +82,62 @@ class element extends \mod_customcert\element {
         $errors += \mod_customcert\element_helper::validate_form_element_height($data, false);
 
         return $errors;
+    }
+
+    /**
+     * Builds the passphrase status panel shown on the element form.
+     *
+     * The link appears whenever a usable token exists, regardless of status -
+     * an already verified element still needs a link when the official has to
+     * supply a replacement passphrase.
+     *
+     * @return string the html for the panel
+     */
+    protected function render_status_panel(): string {
+        global $OUTPUT;
+
+        $elementid = (int) $this->get_id();
+        if (empty($elementid)) {
+            return \html_writer::div(get_string('passphrasesaveelementfirst', 'customcertelement_tte'), 'text-muted');
+        }
+
+        $record = signer_store::ensure_row($elementid);
+        $out = '';
+
+        if ($record->status === signer_store::STATUS_VERIFIED) {
+            $out .= \html_writer::div(
+                $OUTPUT->pix_icon('i/checked', '') . ' ' .
+                get_string('passphraseverifiedon', 'customcertelement_tte', userdate($record->timeverified)),
+                'text-success font-weight-bold');
+        } else {
+            $out .= \html_writer::div(
+                get_string('passphrasenotverifiedyet', 'customcertelement_tte'), 'text-warning font-weight-bold');
+        }
+
+        if (signer_store::token_is_live($record)) {
+            $link = signer_store::get_link($record)->out(false);
+            $out .= \html_writer::div(
+                get_string('passphraselinkvalidupto', 'customcertelement_tte', userdate($record->tokenexpiry)),
+                'mt-2');
+            $out .= \html_writer::empty_tag('input', [
+                'type' => 'text',
+                'class' => 'form-control',
+                'readonly' => 'readonly',
+                'onclick' => 'this.select();',
+                'value' => $link,
+            ]);
+        }
+
+        $regenerateurl = new \moodle_url('/mod/customcert/element/tte/regenerate.php', [
+            'elementid' => $elementid,
+            'sesskey' => sesskey(),
+        ]);
+        $out .= \html_writer::div(
+            \html_writer::link($regenerateurl, get_string('passphraseregenerate', 'customcertelement_tte'),
+                ['class' => 'btn btn-secondary btn-sm']),
+            'mt-2');
+
+        return \html_writer::div($out, 'border rounded p-3');
     }
 
     /**
