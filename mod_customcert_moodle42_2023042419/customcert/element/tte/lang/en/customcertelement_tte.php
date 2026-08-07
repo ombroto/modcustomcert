@@ -39,6 +39,7 @@ $string['pluginname'] = 'TTE (electronic signature)';
 $string['previewplaceholder'] = '[TTE: certificate will be electronically signed here]';
 $string['privacy:metadata'] = 'The TTE plugin does not store any personal data belonging to the certificate recipient.';
 $string['signfailed'] = 'Signing the certificate via the TTE service failed: {$a}';
+$string['signtransportfailed'] = 'Could not reach the TTE signing service: {$a}';
 $string['tampilan'] = 'Signature appearance';
 $string['tampilaninvisible'] = 'Invisible';
 $string['tampilanvisible'] = 'Visible';

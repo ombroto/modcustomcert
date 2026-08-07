@@ -75,8 +75,11 @@ class api_client {
 
         $response = $curl->post(rtrim($apiurl, '/') . '/api/sign/pdf', $params);
 
+        // A non-zero errno means the request never completed - timeout, DNS
+        // failure, connection refused. That is a network problem, not the
+        // service turning the credentials down, and callers treat it differently.
         if ($curl->get_errno()) {
-            throw new \moodle_exception('signfailed', 'customcertelement_tte', '', $curl->error);
+            throw new transport_exception($curl->error);
         }
 
         $info = $curl->get_info();
