@@ -92,6 +92,37 @@ class api_client {
     }
 
     /**
+     * Checks a NIK and passphrase by signing a throwaway one-page PDF with them.
+     *
+     * The TTE service has no dedicated credential-check endpoint, so a real but
+     * meaningless signing request is the only way to find out whether a
+     * passphrase works before certificates start depending on it.
+     *
+     * @param string $nik the signer's NIK
+     * @param string $passphrase the passphrase to check
+     * @throws transport_exception if the service could not be reached
+     * @throws \moodle_exception if the service rejected the request
+     */
+    public static function verify_passphrase(string $nik, string $passphrase): void {
+        global $CFG;
+
+        require_once($CFG->libdir . '/pdflib.php');
+
+        $pdf = new \pdf();
+        $pdf->SetPrintHeader(false);
+        $pdf->SetPrintFooter(false);
+        $pdf->AddPage();
+        $pdf->SetFont('helvetica', '', 12);
+        $pdf->Write(0, 'TTE passphrase verification');
+
+        self::sign_pdf($pdf->Output('', 'S'), 'verify.pdf', [
+            'nik' => $nik,
+            'passphrase' => $passphrase,
+            'tampilan' => 'invisible',
+        ]);
+    }
+
+    /**
      * Pulls the signed PDF bytes out of a TTE service response, whether the
      * service responds with the raw PDF or a JSON payload wrapping it.
      *
