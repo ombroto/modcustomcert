@@ -202,10 +202,38 @@ class element extends \mod_customcert\element {
      * @param \stdClass $user the user we are rendering this for
      */
     public function render($pdf, $preview, $user) {
-        if ($preview) {
-            \mod_customcert\element_helper::render_content($pdf, $this,
-                get_string('previewplaceholder', 'customcertelement_tte'));
+        if (!$preview) {
+            // Nothing is drawn on a real certificate - the TTE service places the
+            // signature itself when the finished document is sent for signing.
+            return;
         }
+
+        list($width, $height) = $this->get_box_size();
+        $x = $this->get_posx();
+        $y = $this->get_posy();
+
+        $pdf->SetLineStyle(['width' => 0.3, 'dash' => 2, 'color' => [128, 128, 128]]);
+        $pdf->Rect($x, $y, $width, $height);
+
+        $pdf->SetFont('helvetica', '', 8);
+        $pdf->SetTextColor(128, 128, 128);
+        $pdf->setCellPaddings(0, 0, 0, 0);
+        $pdf->writeHTMLCell($width, 0, $x, $y + ($height / 2) - 2,
+            get_string('previewplaceholder', 'customcertelement_tte'), 0, 0, false, true, 'C');
+    }
+
+    /**
+     * Returns the QR placeholder box size in mm, falling back to a square default.
+     *
+     * @return array [width, height]
+     */
+    protected function get_box_size(): array {
+        $ttedata = json_decode((string) $this->get_data());
+
+        $width = (int) $this->get_width();
+        $height = (int) ($ttedata->height ?? 0);
+
+        return [$width > 0 ? $width : 30, $height > 0 ? $height : 30];
     }
 
     /**
@@ -217,8 +245,16 @@ class element extends \mod_customcert\element {
      * @return string the html
      */
     public function render_html() {
-        return \mod_customcert\element_helper::render_html_content($this,
-            get_string('previewplaceholder', 'customcertelement_tte'));
+        list($width, $height) = $this->get_box_size();
+
+        // Not going through element_helper::render_html_content() - that forces the
+        // element's font styling and only sets a width, while this box needs a
+        // height and a border too.
+        $style = 'width: ' . $width . 'mm; height: ' . $height . 'mm;'
+            . ' border: 1px dashed #888; display: flex; align-items: center;'
+            . ' justify-content: center; font-size: 8pt; color: #888;';
+
+        return \html_writer::div(get_string('previewplaceholder', 'customcertelement_tte'), '', ['style' => $style]);
     }
 
     /**
