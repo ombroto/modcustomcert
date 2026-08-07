@@ -242,7 +242,9 @@ class element extends \mod_customcert\element {
 
         return [
             'nik' => $ttedata->nik ?? '',
-            'passphrase' => $ttedata->passphrase ?? '',
+            // Throws if no verified passphrase exists, which stops the certificate
+            // from going to the TTE service with credentials that cannot work.
+            'passphrase' => signer_store::get_passphrase((int) $this->get_id()),
             'tampilan' => $ttedata->tampilan ?? 'invisible',
         ];
     }
