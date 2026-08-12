@@ -36,7 +36,8 @@ class api_client {
      *
      * @param string $pdfcontent the raw, unsigned PDF bytes
      * @param string $filename the filename to send the PDF as
-     * @param array $signerinfo ['nik' => string, 'passphrase' => string, 'tampilan' => 'visible'|'invisible']
+     * @param array $signerinfo ['nik' => string, 'passphrase' => string,
+     *                           'tampilan' => 'visible'|'invisible', 'linkqr' => string (optional)]
      * @return string the signed PDF bytes
      * @throws \moodle_exception if the signing request fails or the response cannot be understood
      */
@@ -72,6 +73,13 @@ class api_client {
             'passphrase' => $signerinfo['passphrase'] ?? '',
             'tampilan' => $signerinfo['tampilan'] ?? 'invisible',
         ];
+
+        // Only a visible signature carries a QR code, and the service refuses one
+        // without a target ("Link QR harus diisi"). An invisible signature has no
+        // QR code at all, so the parameter is left out rather than sent empty.
+        if (!empty($signerinfo['linkqr'])) {
+            $params['linkQR'] = $signerinfo['linkqr'];
+        }
 
         $response = $curl->post(rtrim($apiurl, '/') . '/api/sign/pdf', $params);
 
@@ -132,7 +140,7 @@ class api_client {
      * @throws \moodle_exception if the response format is not recognised
      */
     private static function extract_signed_pdf(string $response, string $contenttype): string {
-        if (str_starts_with($response, '%PDF') || strpos($contenttype, 'application/pdf') !== false) {
+        if (strpos($response, '%PDF') === 0 || strpos($contenttype, 'application/pdf') !== false) {
             return $response;
         }
 
@@ -141,7 +149,7 @@ class api_client {
             foreach (['data', 'file', 'result', 'pdf'] as $key) {
                 if (!empty($decoded[$key]) && is_string($decoded[$key])) {
                     $binary = base64_decode($decoded[$key], true);
-                    if ($binary !== false && str_starts_with($binary, '%PDF')) {
+                    if ($binary !== false && strpos($binary, '%PDF') === 0) {
                         return $binary;
                     }
                 }

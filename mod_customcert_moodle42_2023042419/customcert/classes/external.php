@@ -23,11 +23,19 @@
  */
 namespace mod_customcert;
 
-use core_external\external_api;
-use core_external\external_value;
-use core_external\external_single_structure;
-use core_external\external_multiple_structure;
-use core_external\external_function_parameters;
+// Moodle 4.2 moved these classes into the core_external namespace but kept the original
+// global names as aliases, so the pre-4.2 names are the ones that work on 4.1 and above.
+use external_api;
+use external_value;
+use external_single_structure;
+use external_multiple_structure;
+use external_function_parameters;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+
+require_once($CFG->libdir . '/externallib.php');
 
 /**
  * This is the external API for this tool.

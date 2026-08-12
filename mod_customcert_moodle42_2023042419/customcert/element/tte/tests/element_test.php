@@ -130,7 +130,7 @@ class element_test extends advanced_testcase {
         signer_store::ensure_row($element->get_id());
 
         $this->expectException(\moodle_exception::class);
-        $element->get_signer_info();
+        $element->get_signer_info($this->getDataGenerator()->create_user());
     }
 
     /**
@@ -143,11 +143,13 @@ class element_test extends advanced_testcase {
         $record = signer_store::ensure_row($element->get_id());
         signer_store::store_verified_passphrase($record->id, 'rahasia123');
 
-        $info = $element->get_signer_info();
+        $info = $element->get_signer_info($this->getDataGenerator()->create_user());
 
         $this->assertEquals('3175000000000001', $info['nik']);
         $this->assertEquals('rahasia123', $info['passphrase']);
         $this->assertEquals('visible', $info['tampilan']);
+        // No certificate has been issued to this user, so the link falls back to the site.
+        $this->assertNotEmpty($info['linkqr']);
     }
 
     /**

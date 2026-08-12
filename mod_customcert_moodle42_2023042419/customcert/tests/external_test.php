@@ -25,7 +25,7 @@
 
 namespace mod_customcert;
 
-use core_external\external_api;
+use external_api;
 use advanced_testcase;
 
 /**

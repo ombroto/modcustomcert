@@ -75,6 +75,8 @@ New-PluginZip -SourceDir $tte -RootName 'tte' `
     -Destination (Join-Path $customcert 'element\tte.zip')
 
 # The full module bundles the element; the stray element zip stays out of it.
+# The source now targets Moodle 4.1 and above, so this supersedes the frozen
+# mod_customcert_moodle42_2023042419.zip, which is kept only as the 4.2-era archive.
 New-PluginZip -SourceDir $customcert -RootName 'customcert' `
-    -Destination (Join-Path $RepoRoot 'mod_customcert_moodle42_2023042419.zip') `
+    -Destination (Join-Path $RepoRoot 'mod_customcert_moodle41_2023042419.zip') `
     -ExcludeRelative @('element/tte.zip')

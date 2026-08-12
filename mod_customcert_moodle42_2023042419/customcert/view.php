@@ -149,7 +149,9 @@ if (!$downloadown && !$downloadissue) {
     if ($canreceive) {
         $linkname = get_string('getcustomcert', 'customcert');
         $link = new moodle_url('/mod/customcert/view.php', ['id' => $cm->id, 'downloadown' => true]);
-        $downloadbutton = new single_button($link, $linkname, 'get', single_button::BUTTON_PRIMARY);
+        // The BUTTON_* constants only exist from Moodle 4.2; before that this argument was a boolean.
+        $buttontype = defined('single_button::BUTTON_PRIMARY') ? single_button::BUTTON_PRIMARY : true;
+        $downloadbutton = new single_button($link, $linkname, 'get', $buttontype);
         $downloadbutton->class .= ' m-b-1';  // Seems a bit hackish, ahem.
         $downloadbutton = $OUTPUT->render($downloadbutton);
     }
@@ -166,7 +168,8 @@ if (!$downloadown && !$downloadissue) {
                 'sesskey' => sesskey(),
             ]
         );
-        $downloadallbutton = new single_button($link, $linkname, 'get', single_button::BUTTON_SECONDARY);
+        $buttontype = defined('single_button::BUTTON_SECONDARY') ? single_button::BUTTON_SECONDARY : false;
+        $downloadallbutton = new single_button($link, $linkname, 'get', $buttontype);
         $downloadallbutton->class .= ' m-b-1';  // Seems a bit hackish, ahem.
         $downloadallbutton = $OUTPUT->render($downloadallbutton);
     }

@@ -375,7 +375,7 @@ class template {
             if ($ttesigner && !$preview) {
                 $pdfcontent = $pdf->Output('', 'S');
                 $signedcontent = \customcertelement_tte\api_client::sign_pdf(
-                    $pdfcontent, $filename, $ttesigner->get_signer_info());
+                    $pdfcontent, $filename, $ttesigner->get_signer_info($user));
 
                 if ($return) {
                     return $signedcontent;

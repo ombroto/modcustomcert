@@ -56,16 +56,21 @@ class element extends \mod_customcert\element {
         $mform->addElement('select', 'tampilan', get_string('tampilan', 'customcertelement_tte'), $tampilanoptions);
         $mform->setDefault('tampilan', 'invisible');
 
-        \mod_customcert\element_helper::render_form_element_width($mform);
-        \mod_customcert\element_helper::render_form_element_height($mform);
-        $mform->setDefault('width', 30);
-        $mform->setDefault('height', 30);
-
         $mform->addElement('static', 'ttestatus',
             get_string('passphrasestatus', 'customcertelement_tte'), $this->render_status_panel());
         $mform->addHelpButton('ttestatus', 'passphrasestatus', 'customcertelement_tte');
 
         parent::render_form_elements($mform);
+
+        // The parent form already provides the width, so only the height is missing.
+        // It is added at the end and then moved up so both box dimensions sit together.
+        \mod_customcert\element_helper::render_form_element_height($mform);
+        $height = $mform->removeElement('height', false);
+        $mform->insertElementBefore($height, 'refpoint');
+
+        // Set after the parent, because the width element does not exist until then.
+        $mform->setDefault('width', 30);
+        $mform->setDefault('height', 30);
     }
 
     /**
@@ -271,9 +276,10 @@ class element extends \mod_customcert\element {
     /**
      * Returns the signer information stored for this element, to be sent to the TTE API.
      *
+     * @param \stdClass $user the user the certificate is being generated for
      * @return array
      */
-    public function get_signer_info(): array {
+    public function get_signer_info(\stdClass $user): array {
         $ttedata = json_decode($this->get_data());
 
         return [
@@ -282,6 +288,56 @@ class element extends \mod_customcert\element {
             // from going to the TTE service with credentials that cannot work.
             'passphrase' => signer_store::get_passphrase((int) $this->get_id()),
             'tampilan' => $ttedata->tampilan ?? 'invisible',
+            // A visible signature is stamped as a QR code, and the service rejects the
+            // request with "Link QR harus diisi" unless it is told where that QR points.
+            'linkqr' => $this->get_verification_url($user),
         ];
+    }
+
+    /**
+     * Returns the URL the signature's QR code should lead to.
+     *
+     * This is the same certificate verification page the qrcode element links to,
+     * which is the only address on the site that says anything about this document.
+     *
+     * @param \stdClass $user the user the certificate is being generated for
+     * @return string the verification url, or the site home if no issue exists yet
+     */
+    protected function get_verification_url(\stdClass $user): string {
+        global $DB;
+
+        $sql = "SELECT c.id, c.verifyany, ct.contextid, ci.code
+                  FROM {customcert_issues} ci
+                  JOIN {customcert} c
+                    ON ci.customcertid = c.id
+                  JOIN {customcert_templates} ct
+                    ON c.templateid = ct.id
+                  JOIN {customcert_pages} cp
+                    ON cp.templateid = ct.id
+                 WHERE ci.userid = :userid
+                   AND cp.id = :pageid";
+
+        $issue = $DB->get_record_sql($sql, ['userid' => $user->id, 'pageid' => $this->get_pageid()]);
+
+        // Without an issue there is nothing to verify, but the service still demands a
+        // link, and failing the whole signing over a QR target would be worse.
+        if (!$issue) {
+            return (new \moodle_url('/'))->out(false);
+        }
+
+        $urlparams = [
+            'code' => $issue->code,
+            'qrcode' => 1,
+        ];
+
+        // Same rule the qrcode element applies: the context is only pinned to the link
+        // when this certificate may not be verified without knowing where it came from.
+        $context = \context::instance_by_id($issue->contextid);
+        if ((!get_config('customcert', 'verifyallcertificates') || !$issue->verifyany)
+                && !has_capability('mod/customcert:verifyallcertificates', $context)) {
+            $urlparams['contextid'] = $issue->contextid;
+        }
+
+        return (new \moodle_url('/mod/customcert/verify_certificate.php', $urlparams))->out(false);
     }
 }

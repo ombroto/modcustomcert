@@ -100,8 +100,13 @@ class email_certificate_task extends \core\task\adhoc_task {
             return;
         }
 
-        // Setup the user for the cron.
-        \core\cron::setup_user($user);
+        // Setup the user for the cron. The cron helpers only moved into \core\cron in Moodle 4.2,
+        // and calling the old global function there emits a deprecation notice, so pick per version.
+        if (class_exists('\core\cron')) {
+            \core\cron::setup_user($user);
+        } else {
+            cron_setup_user($user);
+        }
 
         $userfullname = fullname($user);
         $info->userfullname = $userfullname;
