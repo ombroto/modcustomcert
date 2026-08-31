@@ -282,7 +282,7 @@ class element extends \mod_customcert\element {
     public function get_signer_info(\stdClass $user): array {
         $ttedata = json_decode($this->get_data());
 
-        return [
+        $info = [
             'nik' => $ttedata->nik ?? '',
             // Throws if no verified passphrase exists, which stops the certificate
             // from going to the TTE service with credentials that cannot work.
@@ -291,6 +291,41 @@ class element extends \mod_customcert\element {
             // A visible signature is stamped as a QR code, and the service rejects the
             // request with "Link QR harus diisi" unless it is told where that QR points.
             'linkqr' => $this->get_verification_url($user),
+        ];
+
+        // Only a visible signature is drawn onto a page, and the service rejects one
+        // that is not told where to go ("Page/Halaman/Tag Koordinat harus ditentukan").
+        if ($info['tampilan'] === 'visible') {
+            $info['placement'] = $this->get_placement();
+        }
+
+        return $info;
+    }
+
+    /**
+     * Returns where on the certificate the visible signature should be stamped.
+     *
+     * @return array ['halaman' => int, 'xAxis' => int, 'yAxis' => int, 'width' => int, 'height' => int]
+     */
+    protected function get_placement(): array {
+        global $DB;
+
+        list($width, $height) = $this->get_box_size();
+        $page = $DB->get_record('customcert_pages', ['id' => $this->get_pageid()],
+            'sequence, height', MUST_EXIST);
+
+        // The element's y counts downwards from the top of the page, the way customcert
+        // positions everything, while a PDF's own coordinate space starts at the bottom
+        // left corner - which is the space the signing service stamps into.
+        $yfrombottom = (int) round($page->height - $this->get_posy() - $height);
+
+        return [
+            // Pages are numbered from one; a zero here would be rejected outright.
+            'halaman' => max(1, (int) $page->sequence),
+            'xAxis' => (int) round($this->get_posx()),
+            'yAxis' => max(0, $yfrombottom),
+            'width' => (int) $width,
+            'height' => (int) $height,
         ];
     }
 

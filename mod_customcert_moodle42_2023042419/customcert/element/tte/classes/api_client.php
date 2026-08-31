@@ -37,7 +37,8 @@ class api_client {
      * @param string $pdfcontent the raw, unsigned PDF bytes
      * @param string $filename the filename to send the PDF as
      * @param array $signerinfo ['nik' => string, 'passphrase' => string,
-     *                           'tampilan' => 'visible'|'invisible', 'linkqr' => string (optional)]
+     *                           'tampilan' => 'visible'|'invisible', 'linkqr' => string (optional),
+     *                           'placement' => array (optional, visible signatures only)]
      * @return string the signed PDF bytes
      * @throws \moodle_exception if the signing request fails or the response cannot be understood
      */
@@ -87,6 +88,13 @@ class api_client {
             $params['linkQR'] = $signerinfo['linkqr'];
         }
 
+        // A visible signature also has to be placed on a page; the service refuses one
+        // without it ("Page/Halaman/Tag Koordinat harus ditentukan"). An invisible
+        // signature is not drawn anywhere, so it carries no placement at all.
+        if (!empty($signerinfo['placement'])) {
+            $params = array_merge($params, $signerinfo['placement']);
+        }
+
         $response = $curl->post(rtrim($apiurl, '/') . '/api/sign/pdf', $params);
 
         // A non-zero errno means the request never completed - timeout, DNS
@@ -107,7 +115,8 @@ class api_client {
         }
 
         if ($httpcode < 200 || $httpcode >= 300) {
-            throw new \moodle_exception('signfailed', 'customcertelement_tte', '', "HTTP $httpcode: " . $response);
+            throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
+                "HTTP $httpcode: " . $response . self::describe_placement($signerinfo));
         }
 
         return self::extract_signed_pdf($response, $info['content_type'] ?? '');
@@ -143,6 +152,30 @@ class api_client {
             'passphrase' => $passphrase,
             'tampilan' => 'invisible',
         ]);
+    }
+
+    /**
+     * Summarises the placement values that were sent, for error messages.
+     *
+     * The service says a placement is invalid without saying what it received, so
+     * the numbers have to be reported from this side to be of any use. Carries no
+     * NIK and no passphrase on purpose: these messages are shown to whoever is
+     * downloading the certificate.
+     *
+     * @param array $signerinfo the signer info the request was built from
+     * @return string a bracketed summary, or an empty string when nothing was placed
+     */
+    private static function describe_placement(array $signerinfo): string {
+        if (empty($signerinfo['placement'])) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ($signerinfo['placement'] as $name => $value) {
+            $parts[] = $name . '=' . $value;
+        }
+
+        return ' [sent: tampilan=' . ($signerinfo['tampilan'] ?? '') . ', ' . implode(', ', $parts) . ']';
     }
 
     /**
