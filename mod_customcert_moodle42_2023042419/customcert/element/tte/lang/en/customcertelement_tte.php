@@ -21,6 +21,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['apicredentialsmissing'] = 'The TTE service username or password has not been set by the site administrator.';
 $string['apipassword'] = 'API password';
 $string['apipassword_desc'] = 'The Basic Auth password for the TTE signing service account.';
 $string['apisettingsheading'] = 'TTE signing service connection';
@@ -52,6 +53,7 @@ $string['passphraseverifiedon'] = 'Verified - {$a}';
 $string['pluginname'] = 'TTE (electronic signature)';
 $string['previewplaceholder'] = 'TTE';
 $string['privacy:metadata'] = 'The TTE plugin stores the signing official\'s passphrase, which is not personal data belonging to any Moodle user.';
+$string['signauthfailed'] = 'The TTE service rejected the API account configured for this site, so nothing could be signed. This is a site configuration problem, not a problem with your passphrase - please ask the site administrator to check the TTE service username and password. Details: {$a}';
 $string['signfailed'] = 'Signing the certificate via the TTE service failed: {$a}';
 $string['signtransportfailed'] = 'Could not reach the TTE signing service: {$a}';
 $string['tampilan'] = 'Signature appearance';

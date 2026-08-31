@@ -55,6 +55,12 @@ class api_client {
                 get_string('apiurl', 'customcertelement_tte') . ' is not configured');
         }
 
+        // Basic Auth with a blank half looks exactly like wrong credentials once the
+        // service answers, so name the missing setting rather than let it become a 401.
+        if ($username === '' || $password === '') {
+            throw new service_auth_exception(get_string('apicredentialsmissing', 'customcertelement_tte'));
+        }
+
         $tmpdir = make_request_directory();
         $tmpfile = $tmpdir . '/' . clean_filename($filename !== '' ? $filename : 'certificate.pdf');
         file_put_contents($tmpfile, $pdfcontent);
@@ -92,6 +98,14 @@ class api_client {
 
         $info = $curl->get_info();
         $httpcode = (int) ($info['http_code'] ?? 0);
+
+        // 401/403 is the service turning down this site's own API account. That is
+        // decided before it ever reads the signer's passphrase out of the request body,
+        // so it must not be reported - or counted - as a bad passphrase.
+        if ($httpcode === 401 || $httpcode === 403) {
+            throw new service_auth_exception("HTTP $httpcode: " . $response);
+        }
+
         if ($httpcode < 200 || $httpcode >= 300) {
             throw new \moodle_exception('signfailed', 'customcertelement_tte', '', "HTTP $httpcode: " . $response);
         }
@@ -109,6 +123,7 @@ class api_client {
      * @param string $nik the signer's NIK
      * @param string $passphrase the passphrase to check
      * @throws transport_exception if the service could not be reached
+     * @throws service_auth_exception if the service refused this site's API account
      * @throws \moodle_exception if the service rejected the request
      */
     public static function verify_passphrase(string $nik, string $passphrase): void {

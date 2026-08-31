@@ -27,6 +27,7 @@
 require_once(__DIR__ . '/../../../../config.php');
 
 use customcertelement_tte\api_client;
+use customcertelement_tte\service_auth_exception;
 use customcertelement_tte\signer_store;
 use customcertelement_tte\transport_exception;
 
@@ -74,6 +75,11 @@ if ($data = $mform->get_data()) {
     } catch (transport_exception $e) {
         // The service was unreachable - not the signer's fault, so this does not
         // count against their attempts.
+        $error = $e->getMessage();
+    } catch (service_auth_exception $e) {
+        // This site's own API account was refused, so the service never even looked at
+        // the passphrase. Burning an attempt here would lock the official out of a link
+        // that could not have worked until an administrator fixes the settings.
         $error = $e->getMessage();
     } catch (moodle_exception $e) {
         signer_store::record_failed_attempt($record->id);
