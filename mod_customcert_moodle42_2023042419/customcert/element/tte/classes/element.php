@@ -74,6 +74,11 @@ class element extends \mod_customcert\element {
 
         parent::render_form_elements($mform);
 
+        // This element writes no text of its own, so the font controls would only
+        // promise something they cannot deliver. Colour stays, and drives the box.
+        $mform->removeElement('font');
+        $mform->removeElement('fontsize');
+
         // The parent form already provides the width, so only the height is missing.
         // It is added at the end and then moved up so both box dimensions sit together.
         \mod_customcert\element_helper::render_form_element_height($mform);
@@ -270,11 +275,13 @@ class element extends \mod_customcert\element {
         $x = $this->get_posx();
         $y = $this->get_posy();
 
-        $pdf->SetLineStyle(['width' => 0.3, 'dash' => 2, 'color' => [128, 128, 128]]);
+        $rgb = $this->get_colour_rgb();
+
+        $pdf->SetLineStyle(['width' => 0.3, 'dash' => 2, 'color' => [$rgb['R'], $rgb['G'], $rgb['B']]]);
         $pdf->Rect($x, $y, $width, $height);
 
         $pdf->SetFont('helvetica', '', 8);
-        $pdf->SetTextColor(128, 128, 128);
+        $pdf->SetTextColor($rgb['R'], $rgb['G'], $rgb['B']);
         $pdf->setCellPaddings(0, 0, 0, 0);
         $pdf->writeHTMLCell($width, 0, $x, $y + ($height / 2) - 2,
             get_string('previewplaceholder', 'customcertelement_tte'), 0, 0, false, true, 'C');
@@ -295,6 +302,20 @@ class element extends \mod_customcert\element {
     }
 
     /**
+     * Returns the element colour as the R/G/B triple TCPDF wants.
+     *
+     * An unreadable or unset colour falls back to grey, which is what the conversion
+     * already does and what this box looked like before colour meant anything here.
+     *
+     * @return array ['R' => int, 'G' => int, 'B' => int]
+     */
+    protected function get_colour_rgb(): array {
+        $spot = null;
+
+        return \TCPDF_COLORS::convertHTMLColorToDec((string) $this->get_colour(), $spot);
+    }
+
+    /**
      * Render the element in html.
      *
      * This function is used to render the element when we are using the
@@ -308,9 +329,11 @@ class element extends \mod_customcert\element {
         // Not going through element_helper::render_html_content() - that forces the
         // element's font styling and only sets a width, while this box needs a
         // height and a border too.
+        $colour = $this->get_colour() ?: '#888888';
+
         $style = 'width: ' . $width . 'mm; height: ' . $height . 'mm;'
-            . ' border: 1px dashed #888; display: flex; align-items: center;'
-            . ' justify-content: center; font-size: 8pt; color: #888;';
+            . ' border: 1px dashed ' . $colour . '; display: flex; align-items: center;'
+            . ' justify-content: center; font-size: 8pt; color: ' . $colour . ';';
 
         return \html_writer::div(get_string('previewplaceholder', 'customcertelement_tte'), '', ['style' => $style]);
     }
