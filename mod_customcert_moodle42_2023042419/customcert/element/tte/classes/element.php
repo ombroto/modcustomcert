@@ -288,14 +288,15 @@ class element extends \mod_customcert\element {
             // from going to the TTE service with credentials that cannot work.
             'passphrase' => signer_store::get_passphrase((int) $this->get_id()),
             'tampilan' => $ttedata->tampilan ?? 'invisible',
-            // A visible signature is stamped as a QR code, and the service rejects the
-            // request with "Link QR harus diisi" unless it is told where that QR points.
-            'linkqr' => $this->get_verification_url($user),
         ];
 
-        // Only a visible signature is drawn onto a page, and the service rejects one
-        // that is not told where to go ("Page/Halaman/Tag Koordinat harus ditentukan").
+        // Everything below belongs to a visible signature only. An invisible one is
+        // never drawn, so it must go out as the bare request the service documents -
+        // file, nik, passphrase, tampilan - with no QR target and no placement.
         if ($info['tampilan'] === 'visible') {
+            // The service rejects a visible signature with "Link QR harus diisi"
+            // unless it is told what the stamped QR code should point at.
+            $info['linkqr'] = $this->get_verification_url($user);
             $info['placement'] = $this->get_placement();
         }
 
@@ -305,28 +306,43 @@ class element extends \mod_customcert\element {
     /**
      * Returns where on the certificate the visible signature should be stamped.
      *
-     * @return array ['halaman' => int, 'xAxis' => int, 'yAxis' => int, 'width' => int, 'height' => int]
+     * The service takes a rectangle in PDF points as two corners, not as a position
+     * and a size: xAxis/yAxis are its lower-left corner and width/height its
+     * upper-right one, so the stamped QR ends up (width - xAxis) by (height - yAxis).
+     *
+     * @return array ['page' => int, 'xAxis' => int, 'yAxis' => int, 'width' => int, 'height' => int]
      */
     protected function get_placement(): array {
         global $DB;
 
-        list($width, $height) = $this->get_box_size();
+        list($boxwidth, $boxheight) = $this->get_box_size();
         $page = $DB->get_record('customcert_pages', ['id' => $this->get_pageid()],
             'sequence, height', MUST_EXIST);
 
-        // The element's y counts downwards from the top of the page, the way customcert
-        // positions everything, while a PDF's own coordinate space starts at the bottom
-        // left corner - which is the space the signing service stamps into.
-        $yfrombottom = (int) round($page->height - $this->get_posy() - $height);
+        // customcert measures y downwards from the top of the page, while a PDF's own
+        // coordinate space counts upwards from the bottom left corner - which is the
+        // space the service places the rectangle in.
+        $llx = self::mm_to_points($this->get_posx());
+        $lly = max(0, self::mm_to_points($page->height - $this->get_posy() - $boxheight));
 
         return [
             // Pages are numbered from one; a zero here would be rejected outright.
-            'halaman' => max(1, (int) $page->sequence),
-            'xAxis' => (int) round($this->get_posx()),
-            'yAxis' => max(0, $yfrombottom),
-            'width' => (int) $width,
-            'height' => (int) $height,
+            'page' => max(1, (int) $page->sequence),
+            'xAxis' => $llx,
+            'yAxis' => $lly,
+            'width' => $llx + self::mm_to_points($boxwidth),
+            'height' => $lly + self::mm_to_points($boxheight),
         ];
+    }
+
+    /**
+     * Converts a millimetre measurement to the PDF points the service works in.
+     *
+     * @param float $mm the measurement in millimetres
+     * @return int the same measurement in points
+     */
+    protected static function mm_to_points($mm): int {
+        return (int) round($mm * 72 / 25.4);
     }
 
     /**

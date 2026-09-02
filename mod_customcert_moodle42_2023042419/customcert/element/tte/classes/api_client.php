@@ -119,6 +119,68 @@ class api_client {
                 "HTTP $httpcode: " . $response . self::describe_placement($signerinfo));
         }
 
+        // The service either hands the signed PDF straight back, or answers with an
+        // id_dokumen header and keeps the file for a separate download call.
+        $documentid = self::find_document_id($curl->getResponse());
+        if ($documentid !== null && strpos($response, '%PDF') !== 0) {
+            return self::download_signed_pdf($apiurl, $username, $password, $documentid);
+        }
+
+        return self::extract_signed_pdf($response, $info['content_type'] ?? '');
+    }
+
+    /**
+     * Finds the signed document's id among the response headers, if there is one.
+     *
+     * @param array $headers the response headers, as curl::getResponse() returns them
+     * @return string|null the document id, or null when the response carried none
+     */
+    private static function find_document_id(array $headers): ?string {
+        foreach ($headers as $name => $value) {
+            if (strcasecmp(trim((string) $name), 'id_dokumen') !== 0) {
+                continue;
+            }
+
+            $value = trim((string) (is_array($value) ? reset($value) : $value));
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Fetches a signed PDF the service kept back behind a document id.
+     *
+     * @param string $apiurl the service base url
+     * @param string $username the api account username
+     * @param string $password the api account password
+     * @param string $documentid the id the signing response reported
+     * @return string the signed PDF bytes
+     * @throws transport_exception if the service could not be reached
+     * @throws \moodle_exception if the download was refused or is not a PDF
+     */
+    private static function download_signed_pdf(string $apiurl, string $username, string $password,
+            string $documentid): string {
+        $curl = new \curl(['ignoresecurity' => true]);
+        $curl->setopt([
+            'CURLOPT_USERPWD' => $username . ':' . $password,
+        ]);
+
+        $response = $curl->get(rtrim($apiurl, '/') . '/api/sign/download/' . rawurlencode($documentid));
+
+        if ($curl->get_errno()) {
+            throw new transport_exception($curl->error);
+        }
+
+        $info = $curl->get_info();
+        $httpcode = (int) ($info['http_code'] ?? 0);
+        if ($httpcode < 200 || $httpcode >= 300) {
+            throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
+                "HTTP $httpcode downloading document $documentid: " . $response);
+        }
+
         return self::extract_signed_pdf($response, $info['content_type'] ?? '');
     }
 

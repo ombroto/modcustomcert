@@ -45,8 +45,20 @@ class element_test extends advanced_testcase {
     protected function build_element(array $data, int $width = 30): element {
         global $DB;
 
+        // A real page row, because a visible signature reads its number and height
+        // to work out where on the certificate the service should stamp it.
+        $page = new stdClass();
+        $page->templateid = 1;
+        $page->width = 297;
+        $page->height = 210;
+        $page->leftmargin = 0;
+        $page->rightmargin = 0;
+        $page->sequence = 1;
+        $page->timecreated = time();
+        $page->timemodified = time();
+
         $record = new stdClass();
-        $record->pageid = 1;
+        $record->pageid = $DB->insert_record('customcert_pages', $page);
         $record->name = 'TTE';
         $record->element = 'tte';
         $record->data = json_encode($data);
@@ -150,6 +162,32 @@ class element_test extends advanced_testcase {
         $this->assertEquals('visible', $info['tampilan']);
         // No certificate has been issued to this user, so the link falls back to the site.
         $this->assertNotEmpty($info['linkqr']);
+        // The page is 210mm tall and the element sits at its top left with a 30mm box,
+        // so in PDF points the rectangle runs from (0, 510) to (85, 595).
+        $this->assertEquals(1, $info['placement']['page']);
+        $this->assertEquals(0, $info['placement']['xAxis']);
+        $this->assertEquals(510, $info['placement']['yAxis']);
+        $this->assertEquals(85, $info['placement']['width']);
+        $this->assertEquals(595, $info['placement']['height']);
+        // width/height are the far corner, so the stamp is 85 x 85 points - 30mm square.
+        $this->assertEquals(85, $info['placement']['width'] - $info['placement']['xAxis']);
+        $this->assertEquals(85, $info['placement']['height'] - $info['placement']['yAxis']);
+    }
+
+    /**
+     * An invisible signature is never drawn, so it carries no QR target and no placement.
+     */
+    public function test_get_signer_info_omits_placement_when_invisible(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+        $record = signer_store::ensure_row($element->get_id());
+        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+
+        $info = $element->get_signer_info($this->getDataGenerator()->create_user());
+
+        $this->assertArrayNotHasKey('linkqr', $info);
+        $this->assertArrayNotHasKey('placement', $info);
     }
 
     /**
