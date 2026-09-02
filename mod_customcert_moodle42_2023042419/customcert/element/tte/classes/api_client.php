@@ -47,32 +47,13 @@ class api_client {
 
         require_once($CFG->libdir . '/filelib.php');
 
-        $apiurl = trim((string) get_config('customcertelement_tte', 'apiurl'));
-        $username = (string) get_config('customcertelement_tte', 'apiusername');
-        $password = (string) get_config('customcertelement_tte', 'apipassword');
-
-        if (empty($apiurl)) {
-            throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
-                get_string('apiurl', 'customcertelement_tte') . ' is not configured');
-        }
-
-        // Basic Auth with a blank half looks exactly like wrong credentials once the
-        // service answers, so name the missing setting rather than let it become a 401.
-        if ($username === '' || $password === '') {
-            throw new service_auth_exception(get_string('apicredentialsmissing', 'customcertelement_tte'));
-        }
+        list($apiurl, $username, $password) = self::get_credentials();
 
         $tmpdir = make_request_directory();
         $tmpfile = $tmpdir . '/' . clean_filename($filename !== '' ? $filename : 'certificate.pdf');
         file_put_contents($tmpfile, $pdfcontent);
 
-        // The endpoint is a site-admin-only setting, not a user-supplied URL, so the
-        // cURL security blocklist does not apply - it would otherwise reject the
-        // internal/private addresses these signing services are normally hosted on.
-        $curl = new \curl(['ignoresecurity' => true]);
-        $curl->setopt([
-            'CURLOPT_USERPWD' => $username . ':' . $password,
-        ]);
+        $curl = self::new_curl($username, $password);
 
         $params = [
             'file' => new \CURLFile($tmpfile, 'application/pdf', basename($tmpfile)),
@@ -130,6 +111,96 @@ class api_client {
     }
 
     /**
+     * Reads the site's TTE service credentials, refusing to go on without them.
+     *
+     * @return array [$apiurl, $username, $password]
+     * @throws \moodle_exception if the endpoint has not been configured
+     * @throws service_auth_exception if either half of the account is missing
+     */
+    private static function get_credentials(): array {
+        $apiurl = trim((string) get_config('customcertelement_tte', 'apiurl'));
+        $username = (string) get_config('customcertelement_tte', 'apiusername');
+        $password = (string) get_config('customcertelement_tte', 'apipassword');
+
+        if (empty($apiurl)) {
+            throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
+                get_string('apiurl', 'customcertelement_tte') . ' is not configured');
+        }
+
+        // Basic Auth with a blank half looks exactly like wrong credentials once the
+        // service answers, so name the missing setting rather than let it become a 401.
+        if ($username === '' || $password === '') {
+            throw new service_auth_exception(get_string('apicredentialsmissing', 'customcertelement_tte'));
+        }
+
+        return [$apiurl, $username, $password];
+    }
+
+    /**
+     * Builds a cURL handle authenticated as this site's TTE service account.
+     *
+     * The endpoint is a site-admin-only setting, not a user-supplied URL, so the cURL
+     * security blocklist is waived - it would otherwise reject the internal addresses
+     * these signing services are normally hosted on.
+     *
+     * @param string $username the api account username
+     * @param string $password the api account password
+     * @return \curl
+     */
+    private static function new_curl(string $username, string $password): \curl {
+        $curl = new \curl(['ignoresecurity' => true]);
+        $curl->setopt([
+            'CURLOPT_USERPWD' => $username . ':' . $password,
+        ]);
+
+        return $curl;
+    }
+
+    /**
+     * Asks the service whether a NIK has a usable electronic certificate.
+     *
+     * Three outcomes, and the difference matters: the NIK is known, the service says
+     * it has never heard of it, or nothing could be established at all. Only the
+     * middle one is evidence about the NIK - a refused account or an unreachable
+     * server says nothing, and callers must not read it as "not registered".
+     *
+     * @param string $nik the NIK to look up
+     * @return bool|null true if registered, false if the service denies it, null if unknown
+     */
+    public static function user_is_registered(string $nik): ?bool {
+        global $CFG;
+
+        require_once($CFG->libdir . '/filelib.php');
+
+        $nik = trim($nik);
+        if ($nik === '') {
+            return null;
+        }
+
+        try {
+            list($apiurl, $username, $password) = self::get_credentials();
+        } catch (\moodle_exception $e) {
+            // Nothing was asked, so nothing is known.
+            return null;
+        }
+
+        $curl = self::new_curl($username, $password);
+        $curl->get(rtrim($apiurl, '/') . '/api/user/status/' . rawurlencode($nik));
+
+        if ($curl->get_errno()) {
+            return null;
+        }
+
+        $httpcode = (int) ($curl->get_info()['http_code'] ?? 0);
+
+        if ($httpcode >= 200 && $httpcode < 300) {
+            return true;
+        }
+
+        return $httpcode === 404 ? false : null;
+    }
+
+    /**
      * Finds the signed document's id among the response headers, if there is one.
      *
      * @param array $headers the response headers, as curl::getResponse() returns them
@@ -163,10 +234,7 @@ class api_client {
      */
     private static function download_signed_pdf(string $apiurl, string $username, string $password,
             string $documentid): string {
-        $curl = new \curl(['ignoresecurity' => true]);
-        $curl->setopt([
-            'CURLOPT_USERPWD' => $username . ':' . $password,
-        ]);
+        $curl = self::new_curl($username, $password);
 
         $response = $curl->get(rtrim($apiurl, '/') . '/api/sign/download/' . rawurlencode($documentid));
 

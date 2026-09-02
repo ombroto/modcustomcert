@@ -373,9 +373,7 @@ class template {
             // Skip this while previewing the template so designing it doesn't burn real
             // signatures - the TTE element already draws a placeholder for that case.
             if ($ttesigner && !$preview) {
-                $pdfcontent = $pdf->Output('', 'S');
-                $signedcontent = \customcertelement_tte\api_client::sign_pdf(
-                    $pdfcontent, $filename, $ttesigner->get_signer_info($user));
+                $signedcontent = $this->get_signed_certificate($pdf, $filename, $user, $customcert, $ttesigner);
 
                 if ($return) {
                     return $signedcontent;
@@ -443,6 +441,48 @@ class template {
                 \mod_customcert\event\template_updated::create_from_template($copytotemplate)->trigger();
             }
         }
+    }
+
+    /**
+     * Returns the signed PDF for a certificate, signing it only the first time.
+     *
+     * A signed certificate cannot be reproduced: every trip to the TTE service spends
+     * a signing operation and stamps a different time, so the document a learner was
+     * handed only stays that document if it is kept. Keeping it is also what lets the
+     * QR code printed inside it lead back to the very file it was printed in.
+     *
+     * @param \pdf $pdf the rendered, unsigned certificate
+     * @param string $filename the certificate filename
+     * @param \stdClass $user the user the certificate belongs to
+     * @param \stdClass|false $customcert the certificate activity, false when there is none
+     * @param \customcertelement_tte\element $ttesigner the element naming the signer
+     * @return string the signed PDF bytes
+     */
+    protected function get_signed_certificate($pdf, string $filename, \stdClass $user, $customcert,
+            \customcertelement_tte\element $ttesigner): string {
+        global $DB;
+
+        $context = $this->get_context();
+        $issue = false;
+
+        if ($customcert) {
+            $issues = $DB->get_records('customcert_issues',
+                ['customcertid' => $customcert->id, 'userid' => $user->id], 'id DESC', '*', 0, 1);
+            $issue = $issues ? reset($issues) : false;
+        }
+
+        if ($issue && $stored = \customcertelement_tte\signed_store::get($context, (int) $issue->id)) {
+            return $stored->get_content();
+        }
+
+        $signedcontent = \customcertelement_tte\api_client::sign_pdf(
+            $pdf->Output('', 'S'), $filename, $ttesigner->get_signer_info($user));
+
+        if ($issue) {
+            \customcertelement_tte\signed_store::store($context, (int) $issue->id, $filename, $signedcontent);
+        }
+
+        return $signedcontent;
     }
 
     /**

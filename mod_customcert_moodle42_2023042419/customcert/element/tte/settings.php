@@ -40,6 +40,10 @@ $settings->add(new admin_setting_configpasswordunmask('customcertelement_tte/api
     get_string('apipassword', 'customcertelement_tte'),
     get_string('apipassword_desc', 'customcertelement_tte'), ''));
 
+$settings->add(new admin_setting_configtext('customcertelement_tte/passphrasevaliditydays',
+    get_string('passphrasevaliditydays', 'customcertelement_tte'),
+    get_string('passphrasevaliditydays_desc', 'customcertelement_tte'), 90, PARAM_INT));
+
 $settings->add(new admin_setting_configtext('customcertelement_tte/tokenexpirydays',
     get_string('tokenexpirydays', 'customcertelement_tte'),
     get_string('tokenexpirydays_desc', 'customcertelement_tte'), 7, PARAM_INT));

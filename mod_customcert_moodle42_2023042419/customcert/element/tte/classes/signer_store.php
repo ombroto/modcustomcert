@@ -45,6 +45,9 @@ class signer_store {
     /** @var string a passphrase has been accepted by the TTE service. */
     const STATUS_VERIFIED = 'verified';
 
+    /** @var string a passphrase was accepted once but has outlived its validity. */
+    const STATUS_EXPIRED = 'expired';
+
     /** @var int failed passphrase attempts allowed before the token dies. */
     const MAX_ATTEMPTS = 5;
 
@@ -197,11 +200,82 @@ class signer_store {
             throw new \moodle_exception('passphrasenotverified', 'customcertelement_tte');
         }
 
+        // Checked here rather than on a schedule, so a passphrase that has outlived its
+        // validity can never reach the signing service however the certificate is issued.
+        if (self::has_expired($record)) {
+            self::expire($elementid);
+            throw new \moodle_exception('passphraseexpired', 'customcertelement_tte');
+        }
+
         try {
             return \core\encryption::decrypt($record->passphrase);
         } catch (\moodle_exception $e) {
             throw new \moodle_exception('passphraseunreadable', 'customcertelement_tte');
         }
+    }
+
+
+    /**
+     * Returns the moment a verified passphrase stops being usable.
+     *
+     * @param \stdClass $record the signer row
+     * @return int|null the expiry timestamp, or null when it never expires
+     */
+    public static function passphrase_expiry(\stdClass $record): ?int {
+        $lifetime = self::get_passphrase_lifetime();
+
+        if ($lifetime <= 0 || empty($record->timeverified)) {
+            return null;
+        }
+
+        return (int) $record->timeverified + $lifetime;
+    }
+
+    /**
+     * Whether a verified passphrase has outlived its validity.
+     *
+     * @param \stdClass $record the signer row
+     * @return bool
+     */
+    public static function has_expired(\stdClass $record): bool {
+        $expiry = self::passphrase_expiry($record);
+
+        return $expiry !== null && $expiry <= time();
+    }
+
+    /**
+     * Throws away the stored passphrase and marks the row expired.
+     *
+     * No fresh token is issued here. Expiry is not the same event as deciding to ask
+     * the official for a new passphrase, and a link nobody asked for is a link that
+     * sits unused until it expires too.
+     *
+     * @param int $elementid the customcert_elements id
+     */
+    public static function expire(int $elementid): void {
+        global $DB;
+
+        $record = self::get_by_element($elementid);
+
+        if (!$record || $record->status === self::STATUS_EXPIRED) {
+            return;
+        }
+
+        $record->passphrase = null;
+        $record->status = self::STATUS_EXPIRED;
+        $record->timemodified = time();
+        $DB->update_record(self::TABLE, $record);
+    }
+
+    /**
+     * How long a verified passphrase stays usable, in seconds.
+     *
+     * @return int the lifetime in seconds, or 0 when passphrases never expire
+     */
+    protected static function get_passphrase_lifetime(): int {
+        $days = (int) get_config('customcertelement_tte', 'passphrasevaliditydays');
+
+        return $days > 0 ? $days * DAYSECS : 0;
     }
 
     /**

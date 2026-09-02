@@ -49,6 +49,18 @@ class element extends \mod_customcert\element {
         $mform->addRule('nik', get_string('required'), 'required', null, 'client');
         $mform->addHelpButton('nik', 'nik', 'customcertelement_tte');
 
+        $ttedata = json_decode((string) $this->get_data());
+        $nik = (string) ($ttedata->nik ?? '');
+
+        if ($this->nik_is_locked($nik)) {
+            // hardFreeze alone would drop the field from the submitted data, so the
+            // value has to be pinned as a constant for save_unique_data to still see it.
+            $mform->hardFreeze('nik');
+            $mform->setConstant('nik', $nik);
+            $mform->addElement('static', 'niklockednotice', '',
+                \html_writer::div(get_string('niklocked', 'customcertelement_tte'), 'text-muted'));
+        }
+
         $tampilanoptions = [
             'invisible' => get_string('tampilaninvisible', 'customcertelement_tte'),
             'visible' => get_string('tampilanvisible', 'customcertelement_tte'),
@@ -71,6 +83,29 @@ class element extends \mod_customcert\element {
         // Set after the parent, because the width element does not exist until then.
         $mform->setDefault('width', 30);
         $mform->setDefault('height', 30);
+    }
+
+    /**
+     * Whether the signer NIK may no longer be changed on this element.
+     *
+     * Once a passphrase link has gone out, the NIK it was issued against is what the
+     * official is being asked to vouch for, so it stops being editable. The one way
+     * back is the service itself disowning the NIK - then no link could ever have
+     * worked and the field has to stay open. A service that cannot be reached says
+     * nothing either way, and leaves the field locked: a passing outage must not
+     * become a way to swap the signing official.
+     *
+     * @param string $nik the NIK currently stored on the element
+     * @return bool
+     */
+    protected function nik_is_locked(string $nik): bool {
+        $record = signer_store::get_by_element((int) $this->get_id());
+
+        if (!$record || empty($record->token)) {
+            return false;
+        }
+
+        return api_client::user_is_registered($nik) !== false;
     }
 
     /**
@@ -114,6 +149,16 @@ class element extends \mod_customcert\element {
                 $OUTPUT->pix_icon('i/checked', '') . ' ' .
                 get_string('passphraseverifiedon', 'customcertelement_tte', userdate($record->timeverified)),
                 'text-success font-weight-bold');
+
+            $expiry = signer_store::passphrase_expiry($record);
+            if ($expiry !== null) {
+                $out .= \html_writer::div(
+                    get_string('passphrasevaliduntil', 'customcertelement_tte', userdate($expiry)), 'text-muted');
+            }
+        } else if ($record->status === signer_store::STATUS_EXPIRED) {
+            $out .= \html_writer::div(
+                get_string('passphraseexpiredon', 'customcertelement_tte', userdate($record->timemodified)),
+                'text-danger font-weight-bold');
         } else {
             $out .= \html_writer::div(
                 get_string('passphrasenotverifiedyet', 'customcertelement_tte'), 'text-warning font-weight-bold');
@@ -133,14 +178,22 @@ class element extends \mod_customcert\element {
             ]);
         }
 
-        $regenerateurl = new \moodle_url('/mod/customcert/element/tte/regenerate.php', [
-            'elementid' => $elementid,
-            'sesskey' => sesskey(),
-        ]);
-        $out .= \html_writer::div(
-            \html_writer::link($regenerateurl, get_string('passphraseregenerate', 'customcertelement_tte'),
-                ['class' => 'btn btn-secondary btn-sm']),
-            'mt-2');
+        $buttons = \html_writer::link(
+            new \moodle_url('/mod/customcert/element/tte/regenerate.php',
+                ['elementid' => $elementid, 'sesskey' => sesskey()]),
+            get_string('passphraseregenerate', 'customcertelement_tte'),
+            ['class' => 'btn btn-secondary btn-sm']);
+
+        // Only a live passphrase can be expired; the other states have nothing to revoke.
+        if ($record->status === signer_store::STATUS_VERIFIED) {
+            $buttons .= ' ' . \html_writer::link(
+                new \moodle_url('/mod/customcert/element/tte/expire.php',
+                    ['elementid' => $elementid, 'sesskey' => sesskey()]),
+                get_string('passphraseexpirenow', 'customcertelement_tte'),
+                ['class' => 'btn btn-outline-danger btn-sm']);
+        }
+
+        $out .= \html_writer::div($buttons, 'mt-2');
 
         return \html_writer::div($out, 'border rounded p-3');
     }
@@ -376,19 +429,9 @@ class element extends \mod_customcert\element {
             return (new \moodle_url('/'))->out(false);
         }
 
-        $urlparams = [
-            'code' => $issue->code,
-            'qrcode' => 1,
-        ];
-
-        // Same rule the qrcode element applies: the context is only pinned to the link
-        // when this certificate may not be verified without knowing where it came from.
-        $context = \context::instance_by_id($issue->contextid);
-        if ((!get_config('customcert', 'verifyallcertificates') || !$issue->verifyany)
-                && !has_capability('mod/customcert:verifyallcertificates', $context)) {
-            $urlparams['contextid'] = $issue->contextid;
-        }
-
-        return (new \moodle_url('/mod/customcert/verify_certificate.php', $urlparams))->out(false);
+        // The code alone identifies the certificate, and the page it leads to works
+        // out for itself whether this activity lets anyone see the file.
+        return (new \moodle_url('/mod/customcert/element/tte/signed.php',
+            ['code' => $issue->code]))->out(false);
     }
 }
