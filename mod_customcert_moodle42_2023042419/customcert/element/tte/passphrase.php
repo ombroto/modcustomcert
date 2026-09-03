@@ -60,6 +60,16 @@ $nik = $elementdata->nik ?? '';
 $maskednik = strlen($nik) > 8
     ? substr($nik, 0, 4) . str_repeat('*', strlen($nik) - 8) . substr($nik, -4)
     : $nik;
+$redaksi = $elementdata->redaksi ?? '';
+
+// A module-context template belongs to exactly one course; a template that has
+// never been attached to an activity yet (system context) has none to show.
+$templatecontext = context::instance_by_id($templaterecord->contextid);
+$course = null;
+if ($templatecontext->contextlevel == CONTEXT_MODULE) {
+    $templatecm = get_coursemodule_from_id('customcert', $templatecontext->instanceid, 0, false, MUST_EXIST);
+    $course = $DB->get_record('course', ['id' => $templatecm->course], '*', MUST_EXIST);
+}
 
 $mform = new \customcertelement_tte\form\passphrase_form($pageurl);
 $mform->set_data(['token' => $token]);
@@ -98,10 +108,29 @@ if ($done) {
 echo html_writer::start_div('card mx-auto', ['style' => 'max-width: 560px;']);
 echo html_writer::start_div('card-body');
 echo html_writer::tag('p', get_string('passphraseintro', 'customcertelement_tte'));
-echo html_writer::tag('p',
-    html_writer::tag('strong', get_string('passphrasetemplate', 'customcertelement_tte')) . ' ' .
-    format_string($templaterecord->name) . html_writer::empty_tag('br') .
-    html_writer::tag('strong', get_string('nik', 'customcertelement_tte')) . ' ' . $maskednik);
+
+$infolines = [];
+if ($course !== null) {
+    $coursecontext = \context_course::instance($course->id);
+    $infolines[] = html_writer::tag('strong', get_string('course')) . ' ' .
+        format_string($course->fullname, true, ['context' => $coursecontext]);
+}
+$infolines[] = html_writer::tag('strong', get_string('passphrasetemplate', 'customcertelement_tte')) . ' ' .
+    format_string($templaterecord->name);
+$infolines[] = html_writer::tag('strong', get_string('nik', 'customcertelement_tte')) . ' ' . $maskednik;
+echo html_writer::tag('p', implode(html_writer::empty_tag('br'), $infolines));
+
+if ($redaksi !== '') {
+    echo html_writer::div(nl2br(s($redaksi)), 'alert alert-info');
+}
+
+echo html_writer::tag('h6', get_string('certificatepreview', 'customcertelement_tte'));
+$previewurl = new moodle_url('/mod/customcert/element/tte/preview.php', ['token' => $token]);
+echo html_writer::tag('iframe', '', [
+    'src' => $previewurl->out(false),
+    'title' => get_string('previewcertificatealt', 'customcertelement_tte'),
+    'style' => 'width: 100%; height: 400px; border: 1px solid #ccc;',
+]);
 
 if ($error !== null) {
     echo $OUTPUT->notification($error, 'error');

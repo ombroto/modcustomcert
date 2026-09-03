@@ -68,16 +68,23 @@ class element extends \mod_customcert\element {
         $mform->addElement('select', 'tampilan', get_string('tampilan', 'customcertelement_tte'), $tampilanoptions);
         $mform->setDefault('tampilan', 'invisible');
 
+        $mform->addElement('textarea', 'redaksi', get_string('redaksi', 'customcertelement_tte'),
+            ['rows' => 4, 'cols' => 60]);
+        $mform->setType('redaksi', PARAM_TEXT);
+        $mform->addHelpButton('redaksi', 'redaksi', 'customcertelement_tte');
+
         $mform->addElement('static', 'ttestatus',
             get_string('passphrasestatus', 'customcertelement_tte'), $this->render_status_panel());
         $mform->addHelpButton('ttestatus', 'passphrasestatus', 'customcertelement_tte');
 
         parent::render_form_elements($mform);
 
-        // This element writes no text of its own, so the font controls would only
-        // promise something they cannot deliver. Colour stays, and drives the box.
+        // Nothing on the finished certificate is drawn by this element: the text is
+        // never written and the QR is stamped by the signing service, which takes no
+        // colour. Controls that cannot reach the output do not belong on the form.
         $mform->removeElement('font');
         $mform->removeElement('fontsize');
+        $mform->removeElement('colour');
 
         // The parent form already provides the width, so only the height is missing.
         // It is added at the end and then moved up so both box dimensions sit together.
@@ -121,8 +128,15 @@ class element extends \mod_customcert\element {
      * @return array the validation errors
      */
     public function validate_form_elements($data, $files) {
-        $errors = parent::validate_form_elements($data, $files);
+        // Not delegating to the parent: it always validates a colour, and this form no
+        // longer has that field, so the check would fail on something nobody can see.
+        $errors = [];
 
+        if ($this->showposxy) {
+            $errors += \mod_customcert\element_helper::validate_form_element_position($data);
+        }
+
+        // Zero is not allowed for either: a box with no size cannot hold a signature.
         $errors += \mod_customcert\element_helper::validate_form_element_width($data, false);
         $errors += \mod_customcert\element_helper::validate_form_element_height($data, false);
 
@@ -227,6 +241,7 @@ class element extends \mod_customcert\element {
             'nik' => $data->nik,
             'tampilan' => $data->tampilan,
             'height' => !empty($data->height) ? (int) $data->height : 0,
+            'redaksi' => $data->redaksi ?? '',
         ]);
     }
 
@@ -244,6 +259,9 @@ class element extends \mod_customcert\element {
 
             $element = $mform->getElement('tampilan');
             $element->setValue($ttedata->tampilan);
+
+            $element = $mform->getElement('redaksi');
+            $element->setValue($ttedata->redaksi ?? '');
 
             if (!empty($ttedata->height)) {
                 $element = $mform->getElement('height');
@@ -275,13 +293,11 @@ class element extends \mod_customcert\element {
         $x = $this->get_posx();
         $y = $this->get_posy();
 
-        $rgb = $this->get_colour_rgb();
-
-        $pdf->SetLineStyle(['width' => 0.3, 'dash' => 2, 'color' => [$rgb['R'], $rgb['G'], $rgb['B']]]);
+        $pdf->SetLineStyle(['width' => 0.3, 'dash' => 2, 'color' => [128, 128, 128]]);
         $pdf->Rect($x, $y, $width, $height);
 
         $pdf->SetFont('helvetica', '', 8);
-        $pdf->SetTextColor($rgb['R'], $rgb['G'], $rgb['B']);
+        $pdf->SetTextColor(128, 128, 128);
         $pdf->setCellPaddings(0, 0, 0, 0);
         $pdf->writeHTMLCell($width, 0, $x, $y + ($height / 2) - 2,
             get_string('previewplaceholder', 'customcertelement_tte'), 0, 0, false, true, 'C');
@@ -302,20 +318,6 @@ class element extends \mod_customcert\element {
     }
 
     /**
-     * Returns the element colour as the R/G/B triple TCPDF wants.
-     *
-     * An unreadable or unset colour falls back to grey, which is what the conversion
-     * already does and what this box looked like before colour meant anything here.
-     *
-     * @return array ['R' => int, 'G' => int, 'B' => int]
-     */
-    protected function get_colour_rgb(): array {
-        $spot = null;
-
-        return \TCPDF_COLORS::convertHTMLColorToDec((string) $this->get_colour(), $spot);
-    }
-
-    /**
      * Render the element in html.
      *
      * This function is used to render the element when we are using the
@@ -329,11 +331,9 @@ class element extends \mod_customcert\element {
         // Not going through element_helper::render_html_content() - that forces the
         // element's font styling and only sets a width, while this box needs a
         // height and a border too.
-        $colour = $this->get_colour() ?: '#888888';
-
         $style = 'width: ' . $width . 'mm; height: ' . $height . 'mm;'
-            . ' border: 1px dashed ' . $colour . '; display: flex; align-items: center;'
-            . ' justify-content: center; font-size: 8pt; color: ' . $colour . ';';
+            . ' border: 1px dashed #888; display: flex; align-items: center;'
+            . ' justify-content: center; font-size: 8pt; color: #888;';
 
         return \html_writer::div(get_string('previewplaceholder', 'customcertelement_tte'), '', ['style' => $style]);
     }

@@ -40,10 +40,9 @@ class element_test extends advanced_testcase {
      *
      * @param array $data the tte data to store as json
      * @param int $width the element width in mm
-     * @param string $colour the element colour
      * @return element
      */
-    protected function build_element(array $data, int $width = 30, string $colour = ''): element {
+    protected function build_element(array $data, int $width = 30): element {
         global $DB;
 
         // A real page row, because a visible signature reads its number and height
@@ -64,7 +63,6 @@ class element_test extends advanced_testcase {
         $record->element = 'tte';
         $record->data = json_encode($data);
         $record->width = $width;
-        $record->colour = $colour;
         $record->alignment = 'L';
         $record->timecreated = time();
         $record->timemodified = time();
@@ -91,6 +89,44 @@ class element_test extends advanced_testcase {
         $this->assertArrayNotHasKey('passphrase', $json);
         $this->assertEquals(40, $json['height']);
         $this->assertEquals('visible', $json['tampilan']);
+    }
+
+    /**
+     * The redaksi text is written back into the element's data column.
+     */
+    public function test_save_unique_data_includes_redaksi(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(
+            ['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30, 'redaksi' => '']);
+
+        $formdata = new stdClass();
+        $formdata->nik = '3175000000000001';
+        $formdata->tampilan = 'invisible';
+        $formdata->height = 30;
+        $formdata->redaksi = "Mohon tanda tangani sertifikat berikut.\nTerima kasih.";
+
+        $json = json_decode($element->save_unique_data($formdata), true);
+
+        $this->assertEquals("Mohon tanda tangani sertifikat berikut.\nTerima kasih.", $json['redaksi']);
+    }
+
+    /**
+     * Submitting the form with no redaksi text stores an empty string, not a missing key.
+     */
+    public function test_save_unique_data_defaults_redaksi_to_empty_string(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+
+        $formdata = new stdClass();
+        $formdata->nik = '3175000000000001';
+        $formdata->tampilan = 'invisible';
+        $formdata->height = 30;
+
+        $json = json_decode($element->save_unique_data($formdata), true);
+
+        $this->assertSame('', $json['redaksi']);
     }
 
     /**
@@ -205,32 +241,6 @@ class element_test extends advanced_testcase {
         $this->assertStringContainsString('width: 55mm', $html);
         $this->assertStringContainsString('height: 20mm', $html);
         $this->assertStringContainsString('dashed', $html);
-    }
-
-    /**
-     * The colour field drives the placeholder box, since this element writes no text.
-     */
-    public function test_render_html_uses_the_element_colour(): void {
-        $this->resetAfterTest();
-
-        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 20],
-            55, '#FF0000');
-
-        $html = $element->render_html();
-
-        $this->assertStringContainsString('dashed #FF0000', $html);
-        $this->assertStringContainsString('color: #FF0000', $html);
-    }
-
-    /**
-     * An element with no colour set still draws a visible grey box.
-     */
-    public function test_render_html_falls_back_to_grey(): void {
-        $this->resetAfterTest();
-
-        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 20]);
-
-        $this->assertStringContainsString('#888888', $element->render_html());
     }
 
     /**
