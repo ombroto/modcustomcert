@@ -31,6 +31,15 @@ namespace customcertelement_tte;
  */
 class api_client {
 
+    /** @var int seconds to wait for the service to answer the door. */
+    const CONNECT_TIMEOUT = 10;
+
+    /** @var int seconds allowed for a status lookup, which blocks an editing form. */
+    const STATUS_TIMEOUT = 10;
+
+    /** @var int seconds allowed for signing when the setting says nothing usable. */
+    const DEFAULT_SIGN_TIMEOUT = 60;
+
     /**
      * Sends a PDF to the TTE signing service and returns the signed PDF.
      *
@@ -53,7 +62,7 @@ class api_client {
         $tmpfile = $tmpdir . '/' . clean_filename($filename !== '' ? $filename : 'certificate.pdf');
         file_put_contents($tmpfile, $pdfcontent);
 
-        $curl = self::new_curl($username, $password);
+        $curl = self::new_curl($username, $password, self::get_sign_timeout());
 
         $params = [
             'file' => new \CURLFile($tmpfile, 'application/pdf', basename($tmpfile)),
@@ -145,12 +154,18 @@ class api_client {
      *
      * @param string $username the api account username
      * @param string $password the api account password
+     * @param int $timeout seconds to allow for the whole request
      * @return \curl
      */
-    private static function new_curl(string $username, string $password): \curl {
+    private static function new_curl(string $username, string $password, int $timeout): \curl {
         $curl = new \curl(['ignoresecurity' => true]);
         $curl->setopt([
             'CURLOPT_USERPWD' => $username . ':' . $password,
+            // Moodle caps only the connection, never the request itself, so a service
+            // that answers the door and then stalls would hold this open until PHP gives
+            // up - with a learner waiting on the far end of it.
+            'CURLOPT_TIMEOUT' => $timeout,
+            'CURLOPT_CONNECTTIMEOUT' => self::CONNECT_TIMEOUT,
             // Moodle leaves peer verification off by default. Every request here carries
             // the signing passphrase, so an unverified peer means anyone who can answer
             // for that address collects it - encryption without identity is no defence.
@@ -158,6 +173,18 @@ class api_client {
         ]);
 
         return $curl;
+    }
+
+    /**
+     * How long to let a signing request run before giving up on it.
+     *
+     * @return int seconds
+     */
+    private static function get_sign_timeout(): int {
+        $configured = (int) get_config('customcertelement_tte', 'signtimeout');
+
+        // Zero would mean waiting for ever, which is the problem being avoided here.
+        return $configured >= 5 ? $configured : self::DEFAULT_SIGN_TIMEOUT;
     }
 
     /**
@@ -201,7 +228,8 @@ class api_client {
             return null;
         }
 
-        $curl = self::new_curl($username, $password);
+        // Short, because this one runs while somebody is waiting on an editing form.
+        $curl = self::new_curl($username, $password, self::STATUS_TIMEOUT);
         $curl->get(rtrim($apiurl, '/') . '/api/user/status/' . rawurlencode($nik));
 
         if ($curl->get_errno()) {
@@ -251,7 +279,7 @@ class api_client {
      */
     private static function download_signed_pdf(string $apiurl, string $username, string $password,
             string $documentid): string {
-        $curl = self::new_curl($username, $password);
+        $curl = self::new_curl($username, $password, self::get_sign_timeout());
 
         $response = $curl->get(rtrim($apiurl, '/') . '/api/sign/download/' . rawurlencode($documentid));
 
