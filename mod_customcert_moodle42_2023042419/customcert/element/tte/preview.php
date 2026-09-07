@@ -29,6 +29,7 @@
 // @codingStandardsIgnoreLine
 require_once(__DIR__ . '/../../../../config.php');
 
+use customcertelement_tte\rate_limiter;
 use customcertelement_tte\signer_store;
 
 $token = required_param('token', PARAM_ALPHANUM);
@@ -39,6 +40,16 @@ $record = signer_store::get_by_token($token);
 // so this endpoint never reveals which tokens exist either.
 if (!$record || !signer_store::token_is_live($record)) {
     header('HTTP/1.1 404 Not Found');
+    exit;
+}
+
+// Checked only once the token is known to be good, so a bad token cannot spend
+// anyone's allowance and its rejection stays as cheap as it already was.
+if (!rate_limiter::allow_preview($token)) {
+    header('HTTP/1.1 429 Too Many Requests');
+    header('Retry-After: 3600');
+    header('Content-Type: text/plain; charset=utf-8');
+    echo get_string('previewratelimited', 'customcertelement_tte');
     exit;
 }
 

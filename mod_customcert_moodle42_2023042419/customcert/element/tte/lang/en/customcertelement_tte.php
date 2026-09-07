@@ -63,6 +63,7 @@ $string['passphraseverifiedon'] = 'Verified - {$a}';
 $string['certificatepreview'] = 'Certificate preview';
 $string['pluginname'] = 'TTE (electronic signature)';
 $string['previewcertificatealt'] = 'Certificate preview';
+$string['previewratelimited'] = 'This preview has been opened too many times in the last hour. Please wait a little and try again.';
 $string['previewplaceholder'] = 'TTE';
 $string['redaksi'] = 'Redaksi';
 $string['redaksi_help'] = 'The introductory message shown to the signing official on the passphrase page, explaining what they are being asked to sign. Leave blank to show no message.';
