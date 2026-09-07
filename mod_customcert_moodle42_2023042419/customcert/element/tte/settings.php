@@ -28,9 +28,21 @@ $settings->add(new admin_setting_heading('customcertelement_tte/apisettingsheadi
     get_string('apisettingsheading', 'customcertelement_tte'),
     get_string('apisettingsheading_desc', 'customcertelement_tte')));
 
+// Said where the endpoint is actually chosen, because this is the one place the
+// person who can do something about it is looking.
+$configuredurl = (string) get_config('customcertelement_tte', 'apiurl');
+if ($configuredurl !== '' && stripos($configuredurl, 'https://') !== 0) {
+    $settings->add(new admin_setting_heading('customcertelement_tte/insecuretransportwarning', '',
+        html_writer::div(get_string('insecuretransport', 'customcertelement_tte'), 'alert alert-warning')));
+}
+
 $settings->add(new admin_setting_configtext('customcertelement_tte/apiurl',
     get_string('apiurl', 'customcertelement_tte'),
     get_string('apiurl_desc', 'customcertelement_tte'), '', PARAM_URL));
+
+$settings->add(new admin_setting_configcheckbox('customcertelement_tte/verifytls',
+    get_string('verifytls', 'customcertelement_tte'),
+    get_string('verifytls_desc', 'customcertelement_tte'), 1));
 
 $settings->add(new admin_setting_configtext('customcertelement_tte/apiusername',
     get_string('apiusername', 'customcertelement_tte'),

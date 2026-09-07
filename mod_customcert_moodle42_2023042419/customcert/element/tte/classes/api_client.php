@@ -151,9 +151,26 @@ class api_client {
         $curl = new \curl(['ignoresecurity' => true]);
         $curl->setopt([
             'CURLOPT_USERPWD' => $username . ':' . $password,
+            // Moodle leaves peer verification off by default. Every request here carries
+            // the signing passphrase, so an unverified peer means anyone who can answer
+            // for that address collects it - encryption without identity is no defence.
+            'CURLOPT_SSL_VERIFYPEER' => self::verifies_tls() ? 1 : 0,
         ]);
 
         return $curl;
+    }
+
+    /**
+     * Whether the signing service has to prove who it is.
+     *
+     * @return bool
+     */
+    private static function verifies_tls(): bool {
+        $setting = get_config('customcertelement_tte', 'verifytls');
+
+        // Unset means this site upgraded before the setting existed. Verifying is the
+        // safe reading of silence, and it costs nothing on a plain HTTP endpoint.
+        return $setting === false || (bool) $setting;
     }
 
     /**
