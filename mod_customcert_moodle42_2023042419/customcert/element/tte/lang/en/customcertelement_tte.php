@@ -30,6 +30,7 @@ $string['apiurl'] = 'API base URL';
 $string['apiurl_desc'] = 'The base URL of the TTE signing service, e.g. http://10.118.0.37';
 $string['apiusername'] = 'API username';
 $string['apiusername_desc'] = 'The Basic Auth username for the TTE signing service account.';
+$string['detailswithheld'] = 'The details have been withheld, because a reply from the signing service can repeat back the credentials it was sent. A site administrator retrying this download will see what the service reported.';
 $string['insecuretransport'] = 'The signing service is configured over plain HTTP. Every signing request carries the Basic Auth password and the passphrase of the signing official in readable form, so anyone able to observe this network segment can collect them. Use an HTTPS address for this endpoint.';
 $string['nik'] = 'Signer NIK';
 $string['niklocked'] = 'The NIK is fixed because a passphrase link has already been issued for this signer. Expire the passphrase and regenerate the link if a different official must sign.';

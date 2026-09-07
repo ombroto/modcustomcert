@@ -92,12 +92,12 @@ class api_client {
         // decided before it ever reads the signer's passphrase out of the request body,
         // so it must not be reported - or counted - as a bad passphrase.
         if ($httpcode === 401 || $httpcode === 403) {
-            throw new service_auth_exception("HTTP $httpcode: " . $response);
+            throw new service_auth_exception(self::describe_failure($httpcode, $response, $signerinfo));
         }
 
         if ($httpcode < 200 || $httpcode >= 300) {
             throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
-                "HTTP $httpcode: " . $response . self::describe_placement($signerinfo));
+                self::describe_failure($httpcode, $response, $signerinfo));
         }
 
         // The service either hands the signed PDF straight back, or answers with an
@@ -263,7 +263,7 @@ class api_client {
         $httpcode = (int) ($info['http_code'] ?? 0);
         if ($httpcode < 200 || $httpcode >= 300) {
             throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
-                "HTTP $httpcode downloading document $documentid: " . $response);
+                self::describe_failure($httpcode, $response) . " (document $documentid)");
         }
 
         return self::extract_signed_pdf($response, $info['content_type'] ?? '');
@@ -299,6 +299,54 @@ class api_client {
             'passphrase' => $passphrase,
             'tampilan' => 'invisible',
         ]);
+    }
+
+    /**
+     * Describes a failed request without handing anyone the secrets it carried.
+     *
+     * The body of the answer is written by another system and may repeat back what was
+     * sent to it, which on this endpoint includes the signing passphrase. These messages
+     * are shown to whoever triggered the download - usually a learner - so the raw text
+     * goes only to the people who configure the integration, and the secrets are struck
+     * out even for them.
+     *
+     * @param int $httpcode the status the service answered with
+     * @param string $response the raw response body
+     * @param array $signerinfo the signer info the request was built from, if any
+     * @return string a message safe to put in front of whoever is looking
+     */
+    private static function describe_failure(int $httpcode, string $response, array $signerinfo = []): string {
+        $detail = "HTTP $httpcode";
+
+        if (has_capability('moodle/site:config', \context_system::instance())) {
+            $detail .= ': ' . self::redact_secrets($response, $signerinfo);
+        } else {
+            $detail .= '. ' . get_string('detailswithheld', 'customcertelement_tte');
+        }
+
+        return $detail . self::describe_placement($signerinfo);
+    }
+
+    /**
+     * Strikes the signer credentials out of text coming back from the service.
+     *
+     * @param string $text the text to clean
+     * @param array $signerinfo the signer info the request was built from
+     * @return string
+     */
+    private static function redact_secrets(string $text, array $signerinfo): string {
+        $secrets = [];
+
+        foreach (['passphrase', 'nik'] as $key) {
+            $secret = (string) ($signerinfo[$key] ?? '');
+
+            // Short values would match far too much of an ordinary sentence.
+            if (strlen($secret) >= 4) {
+                $secrets[] = $secret;
+            }
+        }
+
+        return $secrets ? str_replace($secrets, '[redacted]', $text) : $text;
     }
 
     /**
