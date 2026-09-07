@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<XMLDB PATH="mod/customcert/element/number/db" VERSION="20260907" COMMENT="XMLDB file for the number customcert element">
+  <TABLES>
+    <TABLE NAME="customcert_number_issued" COMMENT="One row per certificate a number element has numbered, so a printed number never changes">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="elementid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="customcertid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="Numbering runs per activity, so the series is scoped by this"/>
+        <FIELD NAME="issueid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="number" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The number as issued, before any zero padding"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="elementid" TYPE="foreign" FIELDS="elementid" REFTABLE="customcert_elements" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="elementid-issueid" UNIQUE="true" FIELDS="elementid, issueid" COMMENT="A certificate is numbered once and keeps that number"/>
+        <INDEX NAME="elementid-customcertid-number" UNIQUE="true" FIELDS="elementid, customcertid, number" COMMENT="Two certificates in one series can never share a number"/>
+      </INDEXES>
+    </TABLE>
+  </TABLES>
+</XMLDB>
