@@ -42,6 +42,11 @@ class transport_exception extends \moodle_exception {
      * @param string $detail the cURL error text
      */
     public function __construct(string $detail) {
-        parent::__construct('signtransportfailed', 'customcertelement_tte', '', $detail);
+        // The cURL text names the host and port of the signing service, which is not
+        // something to put in front of a learner, and is nothing they could act on
+        // either. It stays available to developer debugging and goes no further.
+        debugging('TTE signing service unreachable: ' . $detail, DEBUG_DEVELOPER);
+
+        parent::__construct('signtransportfailed', 'customcertelement_tte');
     }
 }
