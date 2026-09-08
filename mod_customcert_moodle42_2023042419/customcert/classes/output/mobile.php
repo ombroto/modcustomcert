@@ -55,10 +55,15 @@ class mobile {
         // Set some variables we are going to be using.
         $certificate = $DB->get_record('customcert', ['id' => $cm->instance], '*', MUST_EXIST);
         $certificate->name = format_string($certificate->name);
-        // The namespaced replacement for this helper only exists from 4.2 onwards,
-        // whereas this function is available on 4.1 and above.
-        list($certificate->intro, $certificate->introformat) = external_format_text($certificate->intro,
-            $certificate->introformat, $context, 'mod_customcert', 'intro');
+        // The namespaced helper arrived in 4.2 and the global function it replaced is on
+        // its way out, so ask for the modern one and fall back only where it is absent.
+        if (class_exists('core_external\util')) {
+            list($certificate->intro, $certificate->introformat) = \core_external\util::format_text(
+                $certificate->intro, $certificate->introformat, $context, 'mod_customcert', 'intro');
+        } else {
+            list($certificate->intro, $certificate->introformat) = external_format_text($certificate->intro,
+                $certificate->introformat, $context, 'mod_customcert', 'intro');
+        }
 
         // Get any issues this person may have.
         $issue = false;

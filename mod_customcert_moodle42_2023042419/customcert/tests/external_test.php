@@ -25,7 +25,6 @@
 
 namespace mod_customcert;
 
-use external_api;
 use advanced_testcase;
 
 /**
@@ -80,7 +79,9 @@ class external_test extends advanced_testcase {
         $result = external::delete_issue($customcert->id, $i2);
 
         // We need to execute the return values cleaning process to simulate the web service server.
-        external_api::clean_returnvalue(external::delete_issue_returns(), $result);
+        // Called through the plugin class, which inherits it, so this test does not
+        // have to care which namespace the external API lives in on this Moodle.
+        external::clean_returnvalue(external::delete_issue_returns(), $result);
 
         $issues = $DB->get_records('customcert_issues');
         $this->assertCount(1, $issues);

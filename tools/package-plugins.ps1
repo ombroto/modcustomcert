@@ -80,3 +80,22 @@ New-PluginZip -SourceDir $tte -RootName 'tte' `
 New-PluginZip -SourceDir $customcert -RootName 'customcert' `
     -Destination (Join-Path $RepoRoot 'mod_customcert_moodle41_2023042419.zip') `
     -ExcludeRelative @('element/tte.zip')
+
+# Copies for each Moodle line the site admins are asked to install onto. The contents
+# are deliberately identical: $plugin->requires is a floor, not a ceiling, so the one
+# build that declares 4.1 installs on every later release too. Raising the floor per
+# file would only stop the file installing on older sites, and would mean guessing
+# version numbers for releases that cannot be checked from here.
+$dist = Join-Path $RepoRoot 'dist'
+if (-not (Test-Path $dist)) { [void](New-Item -ItemType Directory -Path $dist) }
+
+$built = Join-Path $RepoRoot 'mod_customcert_moodle41_2023042419.zip'
+foreach ($line in '41', '42', '45', '52') {
+    $target = Join-Path $dist "mod_customcert_tte_moodle$line.zip"
+    Copy-Item -Path $built -Destination $target -Force
+    Write-Host "dist -> $target"
+}
+
+Copy-Item -Path (Join-Path $customcert 'element\tte.zip') `
+    -Destination (Join-Path $dist 'customcertelement_tte.zip') -Force
+Write-Host "dist -> $(Join-Path $dist 'customcertelement_tte.zip')"

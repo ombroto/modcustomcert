@@ -23,19 +23,33 @@
  */
 namespace mod_customcert;
 
-// Moodle 4.2 moved these classes into the core_external namespace but kept the original
-// global names as aliases, so the pre-4.2 names are the ones that work on 4.1 and above.
-use external_api;
-use external_value;
-use external_single_structure;
-use external_multiple_structure;
-use external_function_parameters;
+use core_external\external_api;
+use core_external\external_value;
+use core_external\external_single_structure;
+use core_external\external_multiple_structure;
+use core_external\external_function_parameters;
 
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 
-require_once($CFG->libdir . '/externallib.php');
+// Moodle 4.2 moved these classes into core_external and left the old global names
+// behind as aliases. This file speaks the modern names, so that it keeps working when
+// those aliases are eventually dropped. On 4.1 the namespace does not exist yet, so
+// the globals are aliased up to it - a shim that removes itself the day 4.1 does.
+if (!class_exists('core_external\\external_api')) {
+    require_once($CFG->libdir . '/externallib.php');
+
+    foreach ([
+        'external_api',
+        'external_value',
+        'external_single_structure',
+        'external_multiple_structure',
+        'external_function_parameters',
+    ] as $legacyclassname) {
+        class_alias($legacyclassname, 'core_external\\' . $legacyclassname);
+    }
+}
 
 /**
  * This is the external API for this tool.
