@@ -486,7 +486,7 @@ class element extends \mod_customcert\element {
      * @param \stdClass $user the user the certificate is being generated for
      * @return string the verification url, or the site home if no issue exists yet
      */
-    protected function get_verification_url(\stdClass $user): string {
+    public function get_verification_url(\stdClass $user): string {
         global $DB;
 
         $sql = "SELECT c.id, c.verifyany, ct.contextid, ci.code
