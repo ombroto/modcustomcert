@@ -105,7 +105,7 @@ if ($done) {
     exit;
 }
 
-echo html_writer::start_div('card mx-auto', ['style' => 'max-width: 560px;']);
+echo html_writer::start_div('card mx-auto', ['style' => 'max-width: 95%;']);
 echo html_writer::start_div('card-body');
 echo html_writer::tag('p', get_string('passphraseintro', 'customcertelement_tte'));
 

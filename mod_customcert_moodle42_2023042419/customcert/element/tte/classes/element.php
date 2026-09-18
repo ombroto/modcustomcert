@@ -360,6 +360,28 @@ class element extends \mod_customcert\element {
     }
 
     /**
+     * Returns the NIK of the official who signs through this element.
+     *
+     * @return string
+     */
+    public function get_nik(): string {
+        $ttedata = json_decode((string) $this->get_data());
+
+        return (string) ($ttedata->nik ?? '');
+    }
+
+    /**
+     * Returns whether this signature is drawn on the certificate or not.
+     *
+     * @return string 'visible' or 'invisible'
+     */
+    public function get_tampilan(): string {
+        $ttedata = json_decode((string) $this->get_data());
+
+        return ($ttedata->tampilan ?? 'invisible') === 'visible' ? 'visible' : 'invisible';
+    }
+
+    /**
      * Returns the signer information stored for this element, to be sent to the TTE API.
      *
      * @param \stdClass $user the user the certificate is being generated for

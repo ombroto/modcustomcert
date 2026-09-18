@@ -243,6 +243,7 @@ class external extends external_api {
         // The signed PDF belongs to this issue, so it goes with it rather than
         // lingering in the file area with nothing left pointing at it.
         \customcertelement_tte\signed_store::delete($context, (int) $issue->id);
+        \customcertelement_tte\signature_log::delete_for_issue((int) $issue->id);
 
         // Delete the issue.
         return $DB->delete_records('customcert_issues', ['id' => $issue->id]);

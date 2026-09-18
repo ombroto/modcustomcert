@@ -77,5 +77,33 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026080700, 'customcertelement', 'tte');
     }
 
+    if ($oldversion < 2026080720) {
+        // One row per signature attempt. A certificate can need several officials, and
+        // the learner is handed whatever was signed by the time the chain stopped, so
+        // this table is the only place a missing signature is visible.
+        $table = new xmldb_table('customcert_tte_signature');
+
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, true, null);
+        $table->add_field('issueid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('elementid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('nik', XMLDB_TYPE_CHAR, '32', null, XMLDB_NOTNULL, null, '');
+        $table->add_field('tampilan', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'invisible');
+        $table->add_field('signorder', XMLDB_TYPE_INTEGER, '4', null, XMLDB_NOTNULL, null, '1');
+        $table->add_field('status', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'signed');
+        $table->add_field('documentid', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('reason', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('issueid-signorder', XMLDB_INDEX_NOTUNIQUE, ['issueid', 'signorder']);
+        $table->add_index('elementid', XMLDB_INDEX_NOTUNIQUE, ['elementid']);
+
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 2026080720, 'customcertelement', 'tte');
+    }
+
     return true;
 }

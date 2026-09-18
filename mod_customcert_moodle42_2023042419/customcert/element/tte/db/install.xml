@@ -22,5 +22,26 @@
         <INDEX NAME="token" UNIQUE="true" FIELDS="token"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="customcert_tte_signature" COMMENT="One row per signature attempt on an issued certificate">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="issueid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The customcert_issues row being signed"/>
+        <FIELD NAME="elementid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="nik" TYPE="char" LENGTH="32" NOTNULL="true" DEFAULT="" SEQUENCE="false" COMMENT="The signing official, as named on the element at the time"/>
+        <FIELD NAME="tampilan" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="invisible" SEQUENCE="false"/>
+        <FIELD NAME="signorder" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="1" SEQUENCE="false" COMMENT="Place in the signing chain, counting from one"/>
+        <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="signed" SEQUENCE="false"/>
+        <FIELD NAME="documentid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="The id the service reported, when it reported one"/>
+        <FIELD NAME="reason" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Error code when the signature did not happen"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="issueid-signorder" UNIQUE="false" FIELDS="issueid, signorder"/>
+        <INDEX NAME="elementid" UNIQUE="false" FIELDS="elementid"/>
+      </INDEXES>
+    </TABLE>
   </TABLES>
 </XMLDB>

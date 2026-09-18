@@ -48,10 +48,12 @@ class api_client {
      * @param array $signerinfo ['nik' => string, 'passphrase' => string,
      *                           'tampilan' => 'visible'|'invisible', 'linkqr' => string (optional),
      *                           'placement' => array (optional, visible signatures only)]
+     * @param string|null $documentid set to the id the service reported, when it reported one
      * @return string the signed PDF bytes
      * @throws \moodle_exception if the signing request fails or the response cannot be understood
      */
-    public static function sign_pdf(string $pdfcontent, string $filename, array $signerinfo): string {
+    public static function sign_pdf(string $pdfcontent, string $filename, array $signerinfo,
+            ?string &$documentid = null): string {
         global $CFG;
 
         require_once($CFG->libdir . '/filelib.php');
@@ -118,7 +120,8 @@ class api_client {
         }
 
         // The service either hands the signed PDF straight back, or answers with an
-        // id_dokumen header and keeps the file for a separate download call.
+        // id_dokumen header and keeps the file for a separate download call. Either way
+        // the id is reported back to the caller, which writes it into the signature log.
         $documentid = self::find_document_id($curl->getResponse());
         if ($documentid !== null && strpos($response, '%PDF') !== 0) {
             return self::download_signed_pdf($apiurl, $username, $password, $documentid);

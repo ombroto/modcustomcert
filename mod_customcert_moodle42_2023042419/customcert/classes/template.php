@@ -340,7 +340,7 @@ class template {
             // Loop through the pages and display their content.
             // If a TTE (electronic signature) element is found, remember it so the
             // complete document can be sent for signing once all pages are rendered.
-            $ttesigner = null;
+            $ttesigners = [];
             foreach ($pages as $page) {
                 // Add the page to the PDF.
                 if ($page->width > $page->height) {
@@ -358,7 +358,10 @@ class template {
                         if ($e = \mod_customcert\element_factory::get_element_instance($element)) {
                             $e->render($pdf, $preview, $user);
                             if ($e instanceof \customcertelement_tte\element) {
-                                $ttesigner = $e;
+                                // Every one of them, in the order the designer arranged
+                                // them. Keeping only the last would silently drop the
+                                // other officials the certificate was meant to carry.
+                                $ttesigners[] = $e;
                             }
                         }
                     }
@@ -377,8 +380,8 @@ class template {
             // go through the external signing service before it can be handed out.
             // Skip this while previewing the template so designing it doesn't burn real
             // signatures - the TTE element already draws a placeholder for that case.
-            if ($ttesigner && !$preview) {
-                $signedcontent = $this->get_signed_certificate($pdf, $filename, $user, $customcert, $ttesigner);
+            if ($ttesigners && !$preview) {
+                $signedcontent = $this->get_signed_certificate($pdf, $filename, $user, $customcert, $ttesigners);
 
                 if ($return) {
                     return $signedcontent;
@@ -481,11 +484,11 @@ class template {
      * @param string $filename the certificate filename
      * @param \stdClass $user the user the certificate belongs to
      * @param \stdClass|false $customcert the certificate activity, false when there is none
-     * @param \customcertelement_tte\element $ttesigner the element naming the signer
+     * @param \customcertelement_tte\element[] $ttesigners the elements naming the signers, in order
      * @return string the signed PDF bytes
      */
     protected function get_signed_certificate($pdf, string $filename, \stdClass $user, $customcert,
-            \customcertelement_tte\element $ttesigner): string {
+            array $ttesigners): string {
         global $DB;
 
         $context = $this->get_context();
@@ -501,14 +504,38 @@ class template {
             return $stored->get_content();
         }
 
-        $signedcontent = \customcertelement_tte\api_client::sign_pdf(
-            $pdf->Output('', 'S'), $filename, $ttesigner->get_signer_info($user));
+        $issueid = $issue ? (int) $issue->id : 0;
+        $content = $pdf->Output('', 'S');
+        $complete = true;
 
-        if ($issue) {
-            \customcertelement_tte\signed_store::store($context, (int) $issue->id, $filename, $signedcontent);
+        // Each official signs the document the one before them produced, so the
+        // signatures stack rather than replace one another.
+        foreach (array_values($ttesigners) as $index => $signer) {
+            $order = $index + 1;
+
+            try {
+                $documentid = null;
+                $content = \customcertelement_tte\api_client::sign_pdf(
+                    $content, $filename, $signer->get_signer_info($user), $documentid);
+                \customcertelement_tte\signature_log::record_signed($issueid, $signer, $order, $documentid);
+            } catch (\moodle_exception $e) {
+                // Hand over what has been signed rather than nothing at all. The
+                // document says nothing about the signature that is missing, so the log
+                // is where that shows.
+                \customcertelement_tte\signature_log::record_failed($issueid, $signer, $order, $e);
+                $complete = false;
+                break;
+            }
         }
 
-        return $signedcontent;
+        // Only a fully signed certificate is kept. Storing a partial one would freeze
+        // it: every later download would reuse the file and the missing signature would
+        // never be applied.
+        if ($issue && $complete) {
+            \customcertelement_tte\signed_store::store($context, (int) $issue->id, $filename, $content);
+        }
+
+        return $content;
     }
 
     /**
