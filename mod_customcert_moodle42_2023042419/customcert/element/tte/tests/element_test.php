@@ -40,9 +40,13 @@ class element_test extends advanced_testcase {
      *
      * @param array $data the tte data to store as json
      * @param int $width the element width in mm
+     * @param int $refpoint which corner of the box the position refers to
+     * @param int $posx the element position from the left, in mm
+     * @param int $posy the element position from the top, in mm
      * @return element
      */
-    protected function build_element(array $data, int $width = 30): element {
+    protected function build_element(array $data, int $width = 30, int $refpoint = 0,
+            int $posx = 0, int $posy = 0): element {
         global $DB;
 
         // A real page row, because a visible signature reads its number and height
@@ -63,6 +67,9 @@ class element_test extends advanced_testcase {
         $record->element = 'tte';
         $record->data = json_encode($data);
         $record->width = $width;
+        $record->refpoint = $refpoint;
+        $record->posx = $posx;
+        $record->posy = $posy;
         $record->alignment = 'L';
         $record->timecreated = time();
         $record->timemodified = time();
@@ -226,6 +233,45 @@ class element_test extends advanced_testcase {
 
         $this->assertArrayNotHasKey('linkqr', $info);
         $this->assertArrayNotHasKey('placement', $info);
+    }
+
+    /**
+     * A centred reference point means the stored X is the middle of the box.
+     */
+    public function test_placement_resolves_a_centred_reference_point(): void {
+        $this->resetAfterTest();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 30],
+            30, \mod_customcert\element_helper::CUSTOMCERT_REF_POINT_TOPCENTER, 179, 155);
+        $record = signer_store::ensure_row($element->get_id());
+        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+
+        $placement = $element->get_signer_info($this->getDataGenerator()->create_user())['placement'];
+
+        // Centred on 179mm with a 30mm box puts the left edge at 164mm, which is 465pt,
+        // rather than the 507pt the raw stored position would have given.
+        $this->assertEquals(465, $placement['xAxis']);
+        $this->assertEquals(550, $placement['width']);
+    }
+
+    /**
+     * The rectangle never runs off the page, not even by a rounded fraction.
+     */
+    public function test_placement_stays_inside_the_page(): void {
+        $this->resetAfterTest();
+
+        // A 15mm box at the very top: rounding each edge to whole points on its own
+        // would report a top edge of 596pt against a page only 595pt tall.
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 15],
+            15, \mod_customcert\element_helper::CUSTOMCERT_REF_POINT_TOPLEFT, 0, 0);
+        $record = signer_store::ensure_row($element->get_id());
+        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+
+        $placement = $element->get_signer_info($this->getDataGenerator()->create_user())['placement'];
+
+        $this->assertEquals(553, $placement['yAxis']);
+        $this->assertEquals(595, $placement['height']);
+        $this->assertLessThanOrEqual(595, $placement['height']);
     }
 
     /**

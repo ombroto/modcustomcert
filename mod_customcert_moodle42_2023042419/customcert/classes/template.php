@@ -303,7 +303,12 @@ class template {
             }
 
             // If the template belongs to a certificate then we need to check what permissions we set for it.
-            if (!empty($customcert->protection)) {
+            // A certificate that is going to be signed is the exception: SetProtection encrypts the
+            // document, and an encrypted page cannot be drawn on, so the signing service fails with an
+            // internal error the moment it tries to stamp a visible signature onto it. The signature is
+            // a stronger guarantee than the protection flags anyway - it detects any change to the file,
+            // rather than politely asking readers not to make one.
+            if (!empty($customcert->protection) && !$this->has_tte_element()) {
                 $protection = explode(', ', $customcert->protection);
                 $pdf->SetProtection($protection);
             }
@@ -441,6 +446,27 @@ class template {
                 \mod_customcert\event\template_updated::create_from_template($copytotemplate)->trigger();
             }
         }
+    }
+
+    /**
+     * Whether any page of this template carries a TTE signing element.
+     *
+     * Asked before the pages are rendered, because whether the document may be
+     * encrypted has to be settled before anything is written into it.
+     *
+     * @return bool
+     */
+    protected function has_tte_element(): bool {
+        global $DB;
+
+        $sql = "SELECT 1
+                  FROM {customcert_elements} ce
+                  JOIN {customcert_pages} cp
+                    ON ce.pageid = cp.id
+                 WHERE cp.templateid = :templateid
+                   AND ce.element = :element";
+
+        return $DB->record_exists_sql($sql, ['templateid' => $this->id, 'element' => 'tte']);
     }
 
     /**

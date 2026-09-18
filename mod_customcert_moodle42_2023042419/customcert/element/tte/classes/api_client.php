@@ -85,6 +85,14 @@ class api_client {
             $params = array_merge($params, $signerinfo['placement']);
         }
 
+        // Documented as one of the main parameters. Sent whenever it has been decided
+        // on - which is for visible signatures - even when the designer left it blank,
+        // because a parameter that is present and empty is not the same to the service
+        // as one that never arrived.
+        if (isset($signerinfo['text'])) {
+            $params['text'] = $signerinfo['text'];
+        }
+
         $response = $curl->post(rtrim($apiurl, '/') . '/api/sign/pdf', $params);
 
         // A non-zero errno means the request never completed - timeout, DNS

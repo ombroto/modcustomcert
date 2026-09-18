@@ -73,6 +73,12 @@ class element extends \mod_customcert\element {
         $mform->setType('redaksi', PARAM_TEXT);
         $mform->addHelpButton('redaksi', 'redaksi', 'customcertelement_tte');
 
+        $mform->addElement('text', 'signtext', get_string('signtext', 'customcertelement_tte'),
+            ['size' => 60]);
+        $mform->setType('signtext', PARAM_TEXT);
+        $mform->addHelpButton('signtext', 'signtext', 'customcertelement_tte');
+        $mform->hideIf('signtext', 'tampilan', 'eq', 'invisible');
+
         $mform->addElement('static', 'ttestatus',
             get_string('passphrasestatus', 'customcertelement_tte'), $this->render_status_panel());
         $mform->addHelpButton('ttestatus', 'passphrasestatus', 'customcertelement_tte');
@@ -242,6 +248,7 @@ class element extends \mod_customcert\element {
             'tampilan' => $data->tampilan,
             'height' => !empty($data->height) ? (int) $data->height : 0,
             'redaksi' => $data->redaksi ?? '',
+            'signtext' => $data->signtext ?? '',
         ]);
     }
 
@@ -262,6 +269,9 @@ class element extends \mod_customcert\element {
 
             $element = $mform->getElement('redaksi');
             $element->setValue($ttedata->redaksi ?? '');
+
+            $element = $mform->getElement('signtext');
+            $element->setValue($ttedata->signtext ?? '');
 
             if (!empty($ttedata->height)) {
                 $element = $mform->getElement('height');
@@ -374,6 +384,11 @@ class element extends \mod_customcert\element {
             // unless it is told what the stamped QR code should point at.
             $info['linkqr'] = $this->get_verification_url($user);
             $info['placement'] = $this->get_placement();
+
+            // Listed among the main parameters the service documents, and the only
+            // one of those this plugin never sent. Always passed for a visible
+            // signature, empty or not, so the parameter is present either way.
+            $info['text'] = (string) ($ttedata->signtext ?? '');
         }
 
         return $info;
@@ -393,21 +408,40 @@ class element extends \mod_customcert\element {
 
         list($boxwidth, $boxheight) = $this->get_box_size();
         $page = $DB->get_record('customcert_pages', ['id' => $this->get_pageid()],
-            'sequence, height', MUST_EXIST);
+            'sequence, width, height', MUST_EXIST);
 
-        // customcert measures y downwards from the top of the page, while a PDF's own
-        // coordinate space counts upwards from the bottom left corner - which is the
-        // space the service places the rectangle in.
-        $llx = self::mm_to_points($this->get_posx());
-        $lly = max(0, self::mm_to_points($page->height - $this->get_posy() - $boxheight));
+        // customcert stores where a reference point sits, not where the top left
+        // corner does: with Center that is the middle of the element and with Top
+        // right its right hand edge. Every other element resolves this before it
+        // draws, and here the service is being told where to draw, so it has to be
+        // resolved just the same or the stamp lands beside the designed spot.
+        $left = (float) $this->get_posx();
+        switch ((int) $this->get_refpoint()) {
+            case \mod_customcert\element_helper::CUSTOMCERT_REF_POINT_TOPCENTER:
+                $left -= $boxwidth / 2;
+                break;
+            case \mod_customcert\element_helper::CUSTOMCERT_REF_POINT_TOPRIGHT:
+                $left -= $boxwidth;
+                break;
+        }
+
+        // Hold the box inside the page. Rounding to whole points alone can carry the
+        // far corner a fraction past the edge - 596 against a 595.28pt page - and a
+        // rectangle that does not fit is one the service cannot stamp.
+        $left = max(0, min($left, $page->width - $boxwidth));
+        $top = max(0, min((float) $this->get_posy(), $page->height - $boxheight));
+
+        $llx = self::mm_to_points($left);
+        $lly = self::mm_to_points($page->height - $top - $boxheight);
 
         return [
             // Pages are numbered from one; a zero here would be rejected outright.
             'page' => max(1, (int) $page->sequence),
             'xAxis' => $llx,
             'yAxis' => $lly,
-            'width' => $llx + self::mm_to_points($boxwidth),
-            'height' => $lly + self::mm_to_points($boxheight),
+            // Not a size: the service reads these two as the opposite corner.
+            'width' => min(self::mm_to_points($page->width), $llx + self::mm_to_points($boxwidth)),
+            'height' => min(self::mm_to_points($page->height), $lly + self::mm_to_points($boxheight)),
         ];
     }
 
