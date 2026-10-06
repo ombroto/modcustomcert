@@ -27,6 +27,7 @@
 require_once(__DIR__ . '/../../../../config.php');
 
 use customcertelement_tte\api_client;
+use customcertelement_tte\passphrase_rejected_exception;
 use customcertelement_tte\service_auth_exception;
 use customcertelement_tte\signer_store;
 use customcertelement_tte\transport_exception;
@@ -91,6 +92,13 @@ if ($data = $mform->get_data()) {
         // the passphrase. Burning an attempt here would lock the official out of a link
         // that could not have worked until an administrator fixes the settings.
         $error = $e->getMessage();
+    } catch (passphrase_rejected_exception $e) {
+        // The one failure the official can do something about. Say so plainly, and say
+        // how many tries are left, so they know when to stop and ask for a new link
+        // instead of spending the last one guessing.
+        signer_store::record_failed_attempt($record->id, $e->get_underlying_code());
+        $error = $e->getMessage() . ' ' . get_string('passphraseattemptsleft',
+            'customcertelement_tte', signer_store::attempts_left($record->id));
     } catch (moodle_exception $e) {
         signer_store::record_failed_attempt($record->id);
         $error = $e->getMessage();

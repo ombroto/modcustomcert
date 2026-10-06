@@ -319,7 +319,7 @@ class api_client {
      * @param string $passphrase the passphrase to check
      * @throws transport_exception if the service could not be reached
      * @throws service_auth_exception if the service refused this site's API account
-     * @throws \moodle_exception if the service rejected the request
+     * @throws passphrase_rejected_exception if the service turned the passphrase down
      */
     public static function verify_passphrase(string $nik, string $passphrase): void {
         global $CFG;
@@ -333,11 +333,23 @@ class api_client {
         $pdf->SetFont('helvetica', '', 12);
         $pdf->Write(0, 'TTE passphrase verification');
 
-        self::sign_pdf($pdf->Output('', 'S'), 'verify.pdf', [
-            'nik' => $nik,
-            'passphrase' => $passphrase,
-            'tampilan' => 'invisible',
-        ]);
+        try {
+            self::sign_pdf($pdf->Output('', 'S'), 'verify.pdf', [
+                'nik' => $nik,
+                'passphrase' => $passphrase,
+                'tampilan' => 'invisible',
+            ]);
+        } catch (transport_exception | service_auth_exception $e) {
+            // Neither of these is about the passphrase - one is the network, the other
+            // this site's own account - and both are already worded for their reader.
+            throw $e;
+        } catch (\moodle_exception $e) {
+            // Anything else here is the service turning this passphrase down. The
+            // generic signing message would send the official to an administrator who,
+            // on this page, can never see more than they can; and it would be built
+            // from a reply that may quote the passphrase straight back.
+            throw new passphrase_rejected_exception($e->errorcode);
+        }
     }
 
     /**

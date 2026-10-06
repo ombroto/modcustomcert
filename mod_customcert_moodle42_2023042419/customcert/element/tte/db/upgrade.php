@@ -105,5 +105,18 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026080720, 'customcertelement', 'tte');
     }
 
+    if ($oldversion < 2026080721) {
+        // Why the last passphrase attempt was turned down. Held as an error code rather
+        // than the service's own words, because a reply can quote the passphrase back.
+        $table = new xmldb_table('customcert_tte_signer');
+        $field = new xmldb_field('lastfailure', XMLDB_TYPE_CHAR, '255', null, null, null, null, 'attempts');
+
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_plugin_savepoint(true, 2026080721, 'customcertelement', 'tte');
+    }
+
     return true;
 }

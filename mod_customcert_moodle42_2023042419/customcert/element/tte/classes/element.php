@@ -189,6 +189,17 @@ class element extends \mod_customcert\element {
                 get_string('passphrasenotverifiedyet', 'customcertelement_tte'), 'text-warning font-weight-bold');
         }
 
+        // Only place the reason for a refused passphrase is visible. The official who
+        // typed it is told plainly that it was not accepted, and nothing more - the
+        // service's answer stays on this side of the fence.
+        if (!empty($record->lastfailure)) {
+            $out .= \html_writer::div(
+                get_string('passphraselastfailure', 'customcertelement_tte', (object) [
+                    'when' => userdate($record->timemodified),
+                    'reason' => s($record->lastfailure),
+                ]), 'text-danger mt-2');
+        }
+
         if (signer_store::token_is_live($record)) {
             $link = signer_store::get_link($record)->out(false);
             $out .= \html_writer::div(

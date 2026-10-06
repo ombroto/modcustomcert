@@ -230,4 +230,64 @@ class signer_store_test extends advanced_testcase {
         $this->assertEquals($token, $after->token);
     }
 
+
+    /**
+     * The remaining tries count down as attempts are spent.
+     */
+    public function test_attempts_left_counts_down(): void {
+        $this->resetAfterTest();
+
+        $record = signer_store::ensure_row(42);
+
+        $this->assertEquals(signer_store::MAX_ATTEMPTS, signer_store::attempts_left($record->id));
+
+        signer_store::record_failed_attempt($record->id);
+
+        $this->assertEquals(signer_store::MAX_ATTEMPTS - 1, signer_store::attempts_left($record->id));
+    }
+
+    /**
+     * Spending every attempt leaves none, and never a negative count.
+     */
+    public function test_attempts_left_never_goes_below_zero(): void {
+        $this->resetAfterTest();
+
+        $record = signer_store::ensure_row(42);
+
+        for ($i = 0; $i < signer_store::MAX_ATTEMPTS + 2; $i++) {
+            signer_store::record_failed_attempt($record->id);
+        }
+
+        $this->assertEquals(0, signer_store::attempts_left($record->id));
+    }
+
+    /**
+     * A refusal is remembered by its code, for the administrator to read later.
+     */
+    public function test_the_reason_for_a_refusal_is_kept(): void {
+        $this->resetAfterTest();
+
+        $record = signer_store::ensure_row(42);
+
+        signer_store::record_failed_attempt($record->id, 'signfailed');
+
+        $this->assertEquals('signfailed', signer_store::get_by_element(42)->lastfailure);
+    }
+
+    /**
+     * Succeeding clears the earlier refusal, so a stale reason cannot mislead.
+     */
+    public function test_a_verified_passphrase_clears_the_last_refusal(): void {
+        $this->resetAfterTest();
+
+        $record = signer_store::ensure_row(42);
+        signer_store::record_failed_attempt($record->id, 'signfailed');
+
+        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+
+        $after = signer_store::get_by_element(42);
+        $this->assertNull($after->lastfailure);
+        $this->assertEquals(0, $after->attempts);
+    }
+
 }

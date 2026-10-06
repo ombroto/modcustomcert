@@ -156,13 +156,30 @@ class signer_store {
      *
      * @param int $rowid the id of the row in this table
      */
-    public static function record_failed_attempt(int $rowid): void {
+    public static function record_failed_attempt(int $rowid, string $reason = ''): void {
         global $DB;
 
         $record = $DB->get_record(self::TABLE, ['id' => $rowid], '*', MUST_EXIST);
         $record->attempts = $record->attempts + 1;
+        // The error code, never the service's own words: this is read back on an admin
+        // screen long after the request, and a reply can quote the passphrase.
+        $record->lastfailure = $reason !== '' ? $reason : null;
         $record->timemodified = time();
         $DB->update_record(self::TABLE, $record);
+    }
+
+    /**
+     * Returns how many tries an official has left before the link dies.
+     *
+     * @param int $rowid the signer row id
+     * @return int never below zero
+     */
+    public static function attempts_left(int $rowid): int {
+        global $DB;
+
+        $attempts = (int) $DB->get_field(self::TABLE, 'attempts', ['id' => $rowid]);
+
+        return max(0, self::MAX_ATTEMPTS - $attempts);
     }
 
     /**
@@ -181,6 +198,7 @@ class signer_store {
         $record->token = null;
         $record->tokenexpiry = null;
         $record->attempts = 0;
+        $record->lastfailure = null;
         $record->timeverified = $now;
         $record->timemodified = $now;
         $DB->update_record(self::TABLE, $record);
