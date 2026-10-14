@@ -107,6 +107,20 @@ class element extends \mod_customcert\element {
 
         $imageinfo = json_decode($this->get_data());
 
+        // No real user to fetch a picture for - happens when this certificate is
+        // being previewed by someone with no Moodle account of their own, such as
+        // the TTE signing official viewing an unauthenticated preview link. Fall
+        // back to the same default picture preview mode already shows when a real
+        // user simply has none uploaded, rather than let context_user::instance()
+        // throw over a user id that cannot exist.
+        if (empty($user->id) || !\core_user::is_real_user($user->id)) {
+            if ($preview) {
+                $location = $CFG->dirroot . '/pix/u/f1.png';
+                $pdf->Image($location, $this->get_posx(), $this->get_posy(), $imageinfo->width, $imageinfo->height);
+            }
+            return;
+        }
+
         $context = \context_user::instance($user->id);
 
         // Get files in the user icon area.
