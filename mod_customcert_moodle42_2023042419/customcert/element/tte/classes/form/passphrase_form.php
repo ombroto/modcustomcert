@@ -42,11 +42,21 @@ class passphrase_form extends \moodleform {
     public function definition() {
         $mform = $this->_form;
 
+        // The passphrase belongs to the signing official's electronic certificate and has
+        // no business being kept by a browser. This is the only autocomplete setting the
+        // form itself controls: core rewrites 'off' to 'new-password' on the field below
+        // (see MoodleQuickForm_password::__construct), but leaves the form element alone.
+        $mform->updateAttributes(['autocomplete' => 'off']);
+
         $mform->addElement('hidden', 'token');
         $mform->setType('token', PARAM_ALPHANUM);
 
+        // Stated here rather than left to the default so the intent is on the record.
+        // Core normalises it to autocomplete="new-password", which is what actually
+        // reaches the markup - 'off' is ignored by every current browser.
         $mform->addElement('passwordunmask', 'passphrase',
-            get_string('passphrase', 'customcertelement_tte'));
+            get_string('passphrase', 'customcertelement_tte'),
+            ['autocomplete' => 'off']);
         $mform->setType('passphrase', PARAM_RAW);
         $mform->addRule('passphrase', get_string('required'), 'required', null, 'client');
 
