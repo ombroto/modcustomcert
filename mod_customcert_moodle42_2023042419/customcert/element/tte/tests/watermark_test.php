@@ -41,40 +41,72 @@ require_once($CFG->libdir . '/pdflib.php');
 final class watermark_test extends advanced_testcase {
 
     /**
-     * Builds a PDF with the given number of pages, each carrying a line of text.
+     * Builds an uncompressed PDF with one page per orientation given, each carrying a line of text.
      *
-     * @param int $pages how many pages to add
+     * Compression is off so the content streams can be read back and the banner counted.
+     *
+     * @param string[] $orientations 'L' or 'P' for each page, in order
      * @return \pdf
      */
-    private function make_pdf(int $pages): \pdf {
+    private function make_pdf(array $orientations): \pdf {
         $pdf = new \pdf('L', 'mm', 'A4');
+        $pdf->setCompression(false);
         $pdf->setPrintHeader(false);
         $pdf->setPrintFooter(false);
-        for ($i = 1; $i <= $pages; $i++) {
-            $pdf->AddPage();
+        foreach ($orientations as $i => $orientation) {
+            $pdf->AddPage($orientation, 'A4');
             $pdf->setFont('helvetica', '', 12);
-            $pdf->Cell(0, 10, 'Page ' . $i);
+            $pdf->Cell(0, 10, 'Page ' . ($i + 1));
         }
         return $pdf;
     }
 
     /**
-     * Every page is stamped, and stamping adds pages to nothing.
+     * Finds the banner's fill rectangle on each page, in page order, and returns its width in points.
      *
-     * Output() closes a document, so the unmarked baseline has to come from a second,
-     * identically built PDF rather than from the one being stamped.
+     * The banner is the only filled rectangle the pages carry. The back-reference also requires the
+     * rectangle's height to equal its distance from the page foot, so one that does not sit on the
+     * bottom edge is not matched.
+     *
+     * @param string $output the PDF bytes
+     * @return float[] one width per banner found
+     */
+    private function banner_widths(string $output): array {
+        preg_match_all('/^0\.000000 ([\d.]+) ([\d.]+) -\1 re f\b/m', $output, $matches);
+        return array_map('floatval', $matches[2]);
+    }
+
+    /**
+     * Every page is stamped, not just the first.
+     *
+     * One banner rectangle per page, so a page skipped by the loop leaves fewer than three.
      */
     public function test_every_page_gets_the_banner(): void {
         $this->resetAfterTest();
 
-        $before = strlen($this->make_pdf(3)->Output('', 'S'));
-
-        $pdf = $this->make_pdf(3);
+        $pdf = $this->make_pdf(['L', 'L', 'L']);
         watermark::apply($pdf);
         $this->assertSame(3, $pdf->getNumPages());
-        $after = strlen($pdf->Output('', 'S'));
 
-        $this->assertGreaterThan($before, $after);
+        $this->assertCount(3, $this->banner_widths($pdf->Output('', 'S')));
+    }
+
+    /**
+     * Each banner spans the width of its own page when portrait and landscape pages are mixed.
+     *
+     * A banner sized once from the first page would be the wrong width on the second.
+     */
+    public function test_banner_follows_each_pages_own_width(): void {
+        $this->resetAfterTest();
+
+        $pdf = $this->make_pdf(['L', 'P', 'L']);
+        watermark::apply($pdf);
+
+        $widths = $this->banner_widths($pdf->Output('', 'S'));
+        $this->assertCount(3, $widths);
+        $this->assertEqualsWithDelta(841.89, $widths[0], 0.01);
+        $this->assertEqualsWithDelta(595.276, $widths[1], 0.01);
+        $this->assertEqualsWithDelta(841.89, $widths[2], 0.01);
     }
 
     /**
@@ -83,7 +115,7 @@ final class watermark_test extends advanced_testcase {
     public function test_apply_restores_the_page_pointer(): void {
         $this->resetAfterTest();
 
-        $pdf = $this->make_pdf(2);
+        $pdf = $this->make_pdf(['L', 'L']);
         $pdf->setPage(1);
 
         watermark::apply($pdf);
