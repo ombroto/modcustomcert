@@ -31,6 +31,12 @@ namespace customcertelement_tte;
  * only stays that document if it is kept. Keeping it is also what lets the QR code
  * printed inside it lead back to the very file it was printed in.
  *
+ * What is kept is whatever has been signed so far, partial or complete: officials sign
+ * on their own days, and the document the first one produced has to survive until the
+ * next one signs it. So a file here is not a claim that the certificate is valid -
+ * only the signed rows of customcert_tte_signature say that, and signing_progress is
+ * what reads them. Nothing may treat the existence of this file as proof again.
+ *
  * @package    customcertelement_tte
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
@@ -61,7 +67,10 @@ class signed_store {
     }
 
     /**
-     * Keeps the signed PDF an issued certificate was handed out as.
+     * Keeps the document an issued certificate has been signed into so far.
+     *
+     * Partial or complete, it is the base the next official in the chain signs; whether
+     * the chain is finished is read from the signature rows, never from this file.
      *
      * @param \context $context the certificate activity context
      * @param int $issueid the customcert_issues id
@@ -76,8 +85,8 @@ class signed_store {
 
         $fs = get_file_storage();
 
-        // An issue holds exactly one signed document, so anything already there is a
-        // leftover from a failed attempt rather than a second version to keep.
+        // An issue holds exactly one document at a time: each official signs the previous
+        // one's work, so the new version supersedes it rather than joining it.
         $fs->delete_area_files($context->id, self::COMPONENT, self::FILEAREA, $issueid);
 
         return $fs->create_file_from_string([

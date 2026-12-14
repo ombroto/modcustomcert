@@ -1,0 +1,255 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Signs one certificate for one official, then forgets the passphrase.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+/**
+ * Signs one certificate for one official, then forgets the passphrase.
+ *
+ * BSrE forbids any mechanism for keeping the passphrase in the application, the
+ * database or the session, so it may only live inside the one request the official
+ * typed it into. That is the whole reason this class signs a single certificate per
+ * call: the browser holds the passphrase in memory and asks again for the next one.
+ * Here the passphrase is a parameter, a local and a call argument, and nothing else -
+ * it is never written to a store, a cache, a log, an event or a return value.
+ *
+ * Signatures stack, so where the bytes come from is not a detail: the first official
+ * signs a freshly rendered document and everyone after them signs the document the
+ * previous official produced, read back out of signed_store. Re-rendering for a later
+ * official would quietly throw away the signatures already on the certificate.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class signing_session {
+
+    /** @var string this account is not the official bound to this element. */
+    const REASON_NOT_BOUND = 'signernotbound';
+
+    /** @var string this official has already signed this certificate. */
+    const REASON_ALREADY_SIGNED = 'alreadysigned';
+
+    /** @var string someone earlier in the chain has not signed yet. */
+    const REASON_PREDECESSOR_UNSIGNED = 'predecessorunsigned';
+
+    /** @var string this official has never had a passphrase accepted by the service. */
+    const REASON_NOT_VERIFIED = 'signernotverified';
+
+    /** @var string the document the previous official produced is not there to sign. */
+    const REASON_NO_PARTIAL = 'nopartialdocument';
+
+    /** @var string the certificate cannot be signed through this element at all. */
+    const REASON_NOT_SIGNABLE = 'issuenotsignable';
+
+    /**
+     * Signs one issued certificate as one official.
+     *
+     * @param int $userid the account asking to sign
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id of the TTE element to sign as
+     * @param string $passphrase the passphrase the official just typed
+     * @return \stdClass signed (bool), complete (bool) and reason (an error code, or null)
+     */
+    public static function sign_one(int $userid, int $issueid, int $elementid, string $passphrase): \stdClass {
+        global $DB;
+
+        // The gate first, before a single byte is rendered or read: this is the only
+        // server-side authority on whether this request may spend a signing operation,
+        // and nothing the browser sent is believed.
+        if (!signing_queue::may_sign($userid, $issueid, $elementid)) {
+            return self::refused(self::refusal_reason($userid, $issueid, $elementid));
+        }
+
+        // Task 4 left get_signer_info() trusting its caller completely: it reads no
+        // store and checks nothing about the official's state. Without this the
+        // service would be handed a passphrase it has never accepted from an official
+        // who never proved one, and the operation would be spent finding that out.
+        $signer = signer_store::get_by_element($elementid);
+        if (!$signer || $signer->status !== signer_store::STATUS_VERIFIED) {
+            return self::refused(self::REASON_NOT_VERIFIED);
+        }
+
+        $issue = $DB->get_record('customcert_issues', ['id' => $issueid], '*', MUST_EXIST);
+        $customcert = $DB->get_record('customcert', ['id' => $issue->customcertid], '*', MUST_EXIST);
+        $templaterecord = $DB->get_record('customcert_templates', ['id' => $customcert->templateid], '*', MUST_EXIST);
+        $template = new \mod_customcert\template($templaterecord);
+        $context = $template->get_context();
+
+        $order = signing_progress::order_of((int) $templaterecord->id, $elementid);
+        if ($order === null) {
+            return self::refused(self::REASON_NOT_SIGNABLE);
+        }
+
+        $element = \mod_customcert\element_factory::get_element_instance(
+            $DB->get_record('customcert_elements', ['id' => $elementid], '*', MUST_EXIST));
+        if (!$element instanceof element) {
+            return self::refused(self::REASON_NOT_SIGNABLE);
+        }
+
+        if ($order === 1) {
+            // Rendered for signing, not for reading: the learner's copy of an unfinished
+            // certificate carries the PREVIEW watermark, and sending that to the service
+            // would bake "not a valid certificate" into the signed document forever.
+            $content = $template->generate_pdf(false, (int) $issue->userid, true, true);
+            $filename = self::filename_for($template);
+        } else {
+            // Never re-rendered: a fresh render carries none of the signatures already
+            // applied, so signing it would replace the chain rather than extend it.
+            $stored = signed_store::get($context, $issueid);
+            if (!$stored) {
+                return self::refused(self::REASON_NO_PARTIAL);
+            }
+            $content = $stored->get_content();
+            $filename = $stored->get_filename();
+        }
+
+        // Read again, as late as it can be: two tabs can both pass the gate above while
+        // the first is still rendering, and a signing operation spent twice on the same
+        // element is a real cost that cannot be taken back.
+        if (signing_progress::is_signed($issueid, $elementid)) {
+            return self::refused(self::REASON_ALREADY_SIGNED);
+        }
+
+        $learner = \core_user::get_user((int) $issue->userid, '*', MUST_EXIST);
+
+        try {
+            $documentid = null;
+            $signed = static::send_to_service($content, $filename,
+                $element->get_signer_info($learner, $passphrase), $documentid);
+        } catch (\moodle_exception $e) {
+            // The error code only. A message can echo back whatever the service chose to
+            // say, and this row outlives the request the passphrase lived in.
+            signature_log::record_failed($issueid, $element, $order, $e);
+
+            return self::refused($e->errorcode);
+        }
+
+        // Kept whatever state it is in: partial or complete, this is what the next
+        // official signs. Whether the certificate is valid is read from the signature
+        // rows, never from the presence of this file.
+        signed_store::store($context, $issueid, $filename, $signed);
+        signature_log::record_signed($issueid, $element, $order, $documentid);
+
+        return (object) [
+            'signed' => true,
+            'complete' => signing_progress::is_complete((int) $templaterecord->id, $issueid),
+            'reason' => null,
+        ];
+    }
+
+    /**
+     * Sends one document to the signing service.
+     *
+     * A seam, so the suite can see which bytes were about to be signed without spending
+     * a real operation. The request itself is api_client's, unchanged.
+     *
+     * @param string $content the document to sign
+     * @param string $filename the certificate filename
+     * @param array $signerinfo the signer payload, carrying the passphrase for this one call
+     * @param string|null $documentid set to the id the service reported, when it reports one
+     * @return string the signed document
+     */
+    protected static function send_to_service(string $content, string $filename, array $signerinfo,
+            ?string &$documentid = null): string {
+        return api_client::sign_pdf($content, $filename, $signerinfo, $documentid);
+    }
+
+    /**
+     * Works out why the gate said no, for a caller that has to tell the official something.
+     *
+     * Only read when the request has already been refused, so the cost falls on refusals
+     * rather than on every signature.
+     *
+     * @param int $userid the account asking to sign
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id
+     * @return string one of the REASON_ codes
+     */
+    protected static function refusal_reason(int $userid, int $issueid, int $elementid): string {
+        global $DB;
+
+        $signer = signer_store::get_by_element($elementid);
+        if (!$signer || !signer_store::user_may_open($signer, $userid)) {
+            return self::REASON_NOT_BOUND;
+        }
+
+        if (signing_progress::is_signed($issueid, $elementid)) {
+            return self::REASON_ALREADY_SIGNED;
+        }
+
+        $templateid = $DB->get_field_sql(
+            "SELECT ct.id
+               FROM {customcert_issues} ci
+               JOIN {customcert} c ON ci.customcertid = c.id
+               JOIN {customcert_templates} ct ON c.templateid = ct.id
+              WHERE ci.id = :issueid",
+            ['issueid' => $issueid]
+        );
+        if (!$templateid) {
+            return self::REASON_NOT_SIGNABLE;
+        }
+
+        if (!signing_progress::predecessors_signed((int) $templateid, $issueid, $elementid)) {
+            // False also for an element this template does not carry, so say which it is
+            // rather than blame the order for a certificate this official cannot sign.
+            return signing_progress::order_of((int) $templateid, $elementid) === null
+                ? self::REASON_NOT_SIGNABLE
+                : self::REASON_PREDECESSOR_UNSIGNED;
+        }
+
+        // Everything this class can name is satisfied and the gate still said no - a
+        // deleted learner, for one. Not signable is the honest answer.
+        return self::REASON_NOT_SIGNABLE;
+    }
+
+    /**
+     * Builds the refusal answer.
+     *
+     * @param string $reason the error code
+     * @return \stdClass
+     */
+    protected static function refused(string $reason): \stdClass {
+        return (object) ['signed' => false, 'complete' => false, 'reason' => $reason];
+    }
+
+    /**
+     * Returns the filename a freshly rendered certificate is signed under.
+     *
+     * The same cleanup mod_customcert\template::generate_pdf() applies, so the document
+     * reaches the service named as the certificate the learner downloads.
+     *
+     * @param \mod_customcert\template $template the certificate's template
+     * @return string
+     */
+    protected static function filename_for(\mod_customcert\template $template): string {
+        $filename = rtrim(format_string($template->get_name(), true, ['context' => $template->get_context()]), '.');
+        $filename = preg_replace('/[\s]+/', '_', $filename);
+        $filename = preg_replace('/[^a-zA-Z0-9_\.-]/', '', $filename);
+
+        if (empty($filename)) {
+            $filename = get_string('certificate', 'customcert');
+        }
+
+        return clean_filename($filename . '.pdf');
+    }
+}

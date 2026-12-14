@@ -1,0 +1,347 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Tests for signing one certificate and then forgetting the passphrase.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+defined('MOODLE_INTERNAL') || die();
+
+use advanced_testcase;
+use stdClass;
+
+require_once(__DIR__ . '/fixtures/capturing_signing_session.php');
+
+/**
+ * Tests for signing one certificate and then forgetting the passphrase.
+ *
+ * @package    customcertelement_tte
+ * @covers     \customcertelement_tte\signing_session
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+final class signing_session_test extends advanced_testcase {
+
+    /** @var string the passphrase these tests type; it must never land anywhere. */
+    const PASSPHRASE = 'RAHASIA123';
+
+    /**
+     * Builds an issued certificate whose template carries one TTE element per signer.
+     *
+     * @param int $signers how many officials sign in the chain
+     * @return stdClass template, context, issueid, learnerid, elementids and officials
+     */
+    protected function build_issued_certificate(int $signers = 2): stdClass {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        capturing_signing_session::reset();
+
+        $course = $this->getDataGenerator()->create_course();
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
+        $context = \context_module::instance($customcert->cmid);
+        $record = $DB->get_record('customcert_templates', ['contextid' => $context->id], '*', MUST_EXIST);
+
+        $pageid = $DB->insert_record('customcert_pages', (object) [
+            'templateid' => $record->id,
+            'width' => 210,
+            'height' => 297,
+            'leftmargin' => 0,
+            'rightmargin' => 0,
+            'sequence' => 1,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        $elementids = [];
+        $officials = [];
+        for ($sequence = 1; $sequence <= $signers; $sequence++) {
+            $elementid = (int) $DB->insert_record('customcert_elements', (object) [
+                'pageid' => $pageid,
+                'name' => 'TTE ' . $sequence,
+                'element' => 'tte',
+                'data' => json_encode(['nik' => '317500000000000' . $sequence, 'tampilan' => 'visible', 'height' => 30]),
+                'font' => null,
+                'fontsize' => null,
+                'colour' => null,
+                'posx' => 0,
+                'posy' => 0,
+                'width' => 30,
+                'refpoint' => 0,
+                'alignment' => 'L',
+                'sequence' => $sequence,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+
+            $official = $this->getDataGenerator()->create_user();
+            signer_store::ensure_row($elementid);
+            signer_store::set_signer_user($elementid, (int) $official->id);
+            signer_store::mark_verified((int) signer_store::get_by_element($elementid)->id);
+
+            $elementids[] = $elementid;
+            $officials[] = (int) $official->id;
+        }
+
+        $issueid = (int) $DB->insert_record('customcert_issues', (object) [
+            'customcertid' => $customcert->id,
+            'userid' => $learner->id,
+            'code' => \mod_customcert\certificate::generate_code(),
+            'emailed' => 0,
+            'timecreated' => time(),
+        ]);
+
+        return (object) [
+            'template' => new \mod_customcert\template($record),
+            'context' => $context,
+            'issueid' => $issueid,
+            'learnerid' => (int) $learner->id,
+            'elementids' => $elementids,
+            'officials' => $officials,
+        ];
+    }
+
+    /**
+     * Notes a signature as already landed, without going near the service.
+     *
+     * @param stdClass $fixture the certificate built by build_issued_certificate()
+     * @param int $position the chain position that signed, counting from zero
+     */
+    protected function record_signed(stdClass $fixture, int $position): void {
+        global $DB;
+
+        $elementid = $fixture->elementids[$position];
+        $element = new element($DB->get_record('customcert_elements', ['id' => $elementid], '*', MUST_EXIST));
+        signature_log::record_signed($fixture->issueid, $element, $position + 1, 'DOCOLD' . $elementid);
+    }
+
+    /**
+     * The first official signs a freshly rendered document, not anything that was stored.
+     */
+    public function test_the_first_signer_signs_a_freshly_rendered_document(): void {
+        $fixture = $this->build_issued_certificate();
+
+        $result = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertTrue($result->signed);
+        $this->assertCount(1, capturing_signing_session::$calls);
+        $this->assertStringStartsWith('%PDF', capturing_signing_session::$calls[0]['content']);
+    }
+
+    /**
+     * What the first official signs carries no PREVIEW watermark.
+     *
+     * The learner's copy of the same unsigned certificate is stamped on every page, so
+     * the document sent for signing has to be the smaller of the two. Re-rendering is
+     * not byte-identical between calls - the timestamps differ - so size is the signal.
+     */
+    public function test_the_document_sent_for_signing_is_not_watermarked(): void {
+        $fixture = $this->build_issued_certificate();
+
+        capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+        $learnercopy = $fixture->template->generate_pdf(false, $fixture->learnerid, true);
+
+        $this->assertLessThan(strlen($learnercopy), strlen(capturing_signing_session::$calls[0]['content']));
+    }
+
+    /**
+     * The second official signs the document the first one produced.
+     */
+    public function test_the_second_signer_signs_the_stored_partial_document(): void {
+        $fixture = $this->build_issued_certificate();
+        $this->record_signed($fixture, 0);
+        signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'PARTIAL-FROM-SIGNER-ONE');
+
+        $result = capturing_signing_session::sign_one($fixture->officials[1], $fixture->issueid,
+            $fixture->elementids[1], self::PASSPHRASE);
+
+        $this->assertTrue($result->signed);
+        $this->assertSame('PARTIAL-FROM-SIGNER-ONE', capturing_signing_session::$calls[0]['content']);
+    }
+
+    /**
+     * A later official with nothing stored to sign is refused rather than re-rendering.
+     */
+    public function test_a_later_signer_without_a_stored_document_is_refused(): void {
+        $fixture = $this->build_issued_certificate();
+        $this->record_signed($fixture, 0);
+
+        $result = capturing_signing_session::sign_one($fixture->officials[1], $fixture->issueid,
+            $fixture->elementids[1], self::PASSPHRASE);
+
+        $this->assertFalse($result->signed);
+        $this->assertSame('nopartialdocument', $result->reason);
+        $this->assertSame([], capturing_signing_session::$calls);
+    }
+
+    /**
+     * A half-signed document is kept, so the next official has something to sign.
+     */
+    public function test_a_partial_result_is_stored_so_the_next_signer_can_find_it(): void {
+        $fixture = $this->build_issued_certificate();
+
+        $result = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $stored = signed_store::get($fixture->context, $fixture->issueid);
+        $this->assertNotNull($stored);
+        $this->assertSame('SIGNED[' . capturing_signing_session::$calls[0]['content'] . ']', $stored->get_content());
+        $this->assertFalse($result->complete);
+        $this->assertFalse(signing_progress::is_complete($fixture->template->get_id(), $fixture->issueid));
+    }
+
+    /**
+     * The last signature in the chain finishes the certificate.
+     */
+    public function test_completing_the_chain_reports_complete(): void {
+        $fixture = $this->build_issued_certificate();
+        $this->record_signed($fixture, 0);
+        signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'PARTIAL-FROM-SIGNER-ONE');
+
+        $result = capturing_signing_session::sign_one($fixture->officials[1], $fixture->issueid,
+            $fixture->elementids[1], self::PASSPHRASE);
+
+        $this->assertTrue($result->signed);
+        $this->assertTrue($result->complete);
+        $this->assertTrue(signing_progress::is_complete($fixture->template->get_id(), $fixture->issueid));
+    }
+
+    /**
+     * An account the element is not bound to cannot spend a signing operation.
+     */
+    public function test_an_account_the_element_is_not_bound_to_cannot_sign(): void {
+        $fixture = $this->build_issued_certificate();
+        $stranger = $this->getDataGenerator()->create_user();
+
+        $result = capturing_signing_session::sign_one((int) $stranger->id, $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertFalse($result->signed);
+        $this->assertSame('signernotbound', $result->reason);
+        $this->assertSame([], capturing_signing_session::$calls);
+    }
+
+    /**
+     * An official out of turn is refused, because signatures stack.
+     */
+    public function test_an_official_whose_turn_has_not_come_is_refused(): void {
+        $fixture = $this->build_issued_certificate();
+
+        $result = capturing_signing_session::sign_one($fixture->officials[1], $fixture->issueid,
+            $fixture->elementids[1], self::PASSPHRASE);
+
+        $this->assertFalse($result->signed);
+        $this->assertSame('predecessorunsigned', $result->reason);
+        $this->assertSame([], capturing_signing_session::$calls);
+    }
+
+    /**
+     * An official who never had a passphrase accepted cannot reach the service.
+     *
+     * get_signer_info() no longer checks anything about the signer's state, so this is
+     * the only thing standing between an unverified official and a real signing
+     * operation spent on a passphrase the service has never seen.
+     */
+    public function test_an_official_who_never_verified_a_passphrase_cannot_sign(): void {
+        global $DB;
+
+        $fixture = $this->build_issued_certificate();
+        $row = signer_store::get_by_element($fixture->elementids[0]);
+        $DB->set_field(signer_store::TABLE, 'status', signer_store::STATUS_PENDING, ['id' => $row->id]);
+
+        $result = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertFalse($result->signed);
+        $this->assertSame('signernotverified', $result->reason);
+        $this->assertSame([], capturing_signing_session::$calls);
+    }
+
+    /**
+     * A service failure is recorded as a code, and the passphrase is nowhere.
+     */
+    public function test_a_service_failure_records_a_code_and_not_the_passphrase(): void {
+        global $DB;
+
+        $fixture = $this->build_issued_certificate();
+        capturing_signing_session::$throw = new \moodle_exception('signfailed', 'customcertelement_tte');
+
+        $result = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertFalse($result->signed);
+        $this->assertSame('signfailed', $result->reason);
+
+        $rows = $DB->get_records(signature_log::TABLE, ['issueid' => $fixture->issueid]);
+        $this->assertCount(1, $rows);
+        $row = reset($rows);
+        $this->assertSame(signature_log::STATUS_FAILED, $row->status);
+        $this->assertSame('signfailed', $row->reason);
+
+        foreach ([signature_log::TABLE, signer_store::TABLE] as $table) {
+            foreach ($DB->get_records($table) as $record) {
+                foreach ((array) $record as $value) {
+                    $this->assertStringNotContainsString(self::PASSPHRASE, (string) $value);
+                }
+            }
+        }
+    }
+
+    /**
+     * Signing the same element twice is refused, so two tabs cannot spend two operations.
+     */
+    public function test_signing_the_same_element_twice_is_refused(): void {
+        $fixture = $this->build_issued_certificate();
+
+        $first = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+        $second = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertTrue($first->signed);
+        $this->assertFalse($second->signed);
+        $this->assertSame('alreadysigned', $second->reason);
+        $this->assertCount(1, capturing_signing_session::$calls);
+    }
+
+    /**
+     * The passphrase travels to the service and goes no further.
+     */
+    public function test_the_passphrase_reaches_the_service_and_no_store(): void {
+        global $DB;
+
+        $fixture = $this->build_issued_certificate();
+
+        $result = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertSame(self::PASSPHRASE, capturing_signing_session::$calls[0]['signerinfo']['passphrase']);
+        $this->assertSame([], array_filter((array) $result,
+            fn($value) => is_string($value) && str_contains($value, self::PASSPHRASE)));
+        $this->assertStringNotContainsString(self::PASSPHRASE,
+            signed_store::get($fixture->context, $fixture->issueid)->get_content());
+        $this->assertSame(0, $DB->count_records_select(signer_store::TABLE, $DB->sql_like('token', ':p'),
+            ['p' => '%' . self::PASSPHRASE . '%']));
+    }
+}
