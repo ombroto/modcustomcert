@@ -253,9 +253,14 @@ class provider implements
         // The token goes with the account. It was issued to that person alone, and the
         // row returns to pending: the verified status says a named official proved a
         // passphrase, which is no longer true of a row that names nobody.
+        //
+        // timeverified goes too. get_metadata() declares it as a record of when this
+        // person's passphrase was accepted, so leaving it would keep a timestamp of the
+        // forgotten user's own action - and a pending row carrying one is a state
+        // invalidate() could never produce.
         $DB->execute("UPDATE {" . signer_store::TABLE . "}
                          SET userid = NULL, token = NULL, tokenexpiry = NULL,
-                             status = :status, timemodified = :now
+                             timeverified = NULL, status = :status, timemodified = :now
                        WHERE id $insql",
             $params + ['status' => signer_store::STATUS_PENDING, 'now' => time()]);
     }

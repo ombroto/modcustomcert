@@ -30,9 +30,11 @@ use cache;
  * Proves the passphrase is never kept anywhere.
  *
  * BSrE forbids "applying any mechanism for storing the passphrase in the
- * application, database or session". These tests are the standing guard on that
- * rule: they assert absence, so re-adding a column, an accessor or a cached copy
- * breaks them even if the new code works perfectly.
+ * application, database or session". These tests guard the structural half of that
+ * rule: they assert absence, so re-adding the column or an accessor breaks them even
+ * if the new code works perfectly. They do not, and cannot yet, guard the session or
+ * the cache - that needs a request carrying a real passphrase, which is the signing
+ * page Task 8 builds.
  *
  * @package    customcertelement_tte
  * @covers     \customcertelement_tte\signer_store
@@ -40,7 +42,7 @@ use cache;
  */
 class no_passphrase_storage_test extends advanced_testcase {
 
-    /** @var string the passphrase the tests hold in hand but must never find stored. */
+    /** @var string the secret the assertions look for; no test here feeds it in yet. */
     const SECRET = 'RAHASIA123';
 
     /**
@@ -77,17 +79,24 @@ class no_passphrase_storage_test extends advanced_testcase {
     }
 
     /**
-     * Verifying writes a status and a timestamp, and nowhere the secret itself.
+     * Verifying writes a status and a timestamp, and has no passphrase to write.
+     *
+     * This checks the shape of what verifying leaves behind; it is NOT a guard on the
+     * session or the cache. No passphrase passes through this test, so a code path
+     * that stashed one in $SESSION or in MUC would not be caught here. Catching that
+     * needs a request that actually carries a passphrase, which is the signing page
+     * Task 8 builds - the end-to-end test belongs there, and is required of it.
      */
-    public function test_verifying_a_passphrase_writes_nothing_that_contains_it(): void {
+    public function test_verifying_leaves_behind_only_a_status_and_a_timestamp(): void {
         global $DB, $SESSION;
 
         $this->resetAfterTest();
 
         $record = signer_store::ensure_row(42);
 
-        // The passphrase is in hand here exactly as it is in the real request, so if
-        // mark_verified() banked it anywhere this is where it would show up.
+        // mark_verified() is given no passphrase, because there is no parameter to give
+        // one to. That absent parameter is the point: it is what makes storing one
+        // impossible rather than merely absent from this call.
         signer_store::mark_verified($record->id);
 
         $reloaded = $DB->get_record(signer_store::TABLE, ['id' => $record->id]);
@@ -95,6 +104,9 @@ class no_passphrase_storage_test extends advanced_testcase {
             $this->assertStringNotContainsString(self::SECRET, (string) $value, $field);
         }
 
+        // Tripwires, not guards: nothing here puts a passphrase into the session or the
+        // cache, so these pass vacuously today. They are kept because they start working
+        // the moment Task 8's test drives a real passphrase through this process.
         foreach ((array) $SESSION as $property => $value) {
             $this->assertStringNotContainsString(self::SECRET, json_encode($value), $property);
         }

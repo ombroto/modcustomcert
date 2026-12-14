@@ -114,6 +114,9 @@ class privacy_provider_test extends advanced_testcase {
         $this->assertNull($after->userid);
         $this->assertNull($after->token);
         $this->assertEquals(signer_store::STATUS_PENDING, $after->status);
+        // Declared in get_metadata() as a record of this person's own action, so an
+        // erasure that left it behind would leave declared personal data in place.
+        $this->assertNull($after->timeverified);
     }
 
     /**
@@ -159,6 +162,7 @@ class privacy_provider_test extends advanced_testcase {
         $after = $DB->get_record(signer_store::TABLE, ['id' => $row->id]);
         $this->assertNull($after->userid);
         $this->assertNull($after->token);
+        $this->assertNull($after->timeverified);
     }
 
     /**
