@@ -114,3 +114,5 @@ $string['tokenexpirydays'] = 'Passphrase link lifetime (days)';
 $string['tokenexpirydays_desc'] = 'How many days a passphrase link stays valid after it is issued.';
 $string['verifytls'] = 'Verify the service certificate';
 $string['verifytls_desc'] = 'When the signing service is reached over HTTPS, check that the certificate really belongs to that address. Turning this off leaves the connection encrypted but unauthenticated, which means anyone able to answer for that address can collect the signing passphrase. Switch it off only for a service using a self-signed certificate, and prefer installing that certificate on this server instead.';
+$string['watermarkbanner'] = 'BELUM DITANDATANGANI SECARA ELEKTRONIK — DOKUMEN INI BUKAN SERTIFIKAT SAH';
+$string['watermarkpreview'] = 'PREVIEW';

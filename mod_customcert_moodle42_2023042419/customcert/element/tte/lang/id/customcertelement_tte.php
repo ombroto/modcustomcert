@@ -118,3 +118,5 @@ $string['tokenexpirydays'] = 'Masa berlaku tautan passphrase (hari)';
 $string['tokenexpirydays_desc'] = 'Berapa hari tautan passphrase tetap berlaku setelah diterbitkan.';
 $string['verifytls'] = 'Verifikasi sertifikat layanan';
 $string['verifytls_desc'] = 'Ketika layanan penandatanganan dihubungi melalui HTTPS, periksa bahwa sertifikatnya benar-benar milik alamat tersebut. Mematikan opsi ini membuat koneksi tetap terenkripsi tetapi tidak terautentikasi, artinya siapa pun yang mampu menjawab atas nama alamat itu dapat mengumpulkan passphrase penandatanganan. Matikan hanya untuk layanan yang memakai sertifikat swatanda, dan lebih baik pasang sertifikat tersebut di server ini.';
+$string['watermarkbanner'] = 'BELUM DITANDATANGANI SECARA ELEKTRONIK — DOKUMEN INI BUKAN SERTIFIKAT SAH';
+$string['watermarkpreview'] = 'PREVIEW';
