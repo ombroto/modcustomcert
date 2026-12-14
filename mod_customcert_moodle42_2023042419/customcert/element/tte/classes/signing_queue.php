@@ -1,0 +1,266 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Works out which certificates are waiting for a given signing official.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+/**
+ * Works out which certificates are waiting for a given signing official.
+ *
+ * Signatures stack: each official signs the document the previous one produced. A
+ * certificate therefore enters an official's queue only once everyone before them in
+ * the chain has signed, otherwise two officials would sign in parallel from different
+ * base documents and one signature would be silently lost. A failed attempt is not a
+ * signature, so only rows with the signed status ever take a certificate out of a
+ * queue or let the next official in.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class signing_queue {
+
+    /** @var int issue ids per query when reading signatures, kept under the limits of IN lists. */
+    const ISSUE_CHUNK = 500;
+
+    /**
+     * Lists the activities that have certificates waiting for an official.
+     *
+     * @param int $userid the signing official's Moodle account
+     * @return \stdClass[] customcertid, coursename, activityname and pending, by course then activity name
+     */
+    public static function activities_for_user(int $userid): array {
+        $activities = [];
+        foreach (self::waiting($userid, null) as $row) {
+            if (!isset($activities[$row->customcertid])) {
+                $activities[$row->customcertid] = (object) [
+                    'customcertid' => $row->customcertid,
+                    'coursename' => $row->coursename,
+                    'activityname' => $row->activityname,
+                    'pending' => 0,
+                ];
+            }
+            $activities[$row->customcertid]->pending++;
+        }
+
+        return array_values($activities);
+    }
+
+    /**
+     * Lists the certificates waiting for an official.
+     *
+     * @param int $userid the signing official's Moodle account
+     * @param int|null $customcertid narrow the list to one activity
+     * @param int $limit the most rows to return, or zero for all
+     * @return \stdClass[] issueid, elementid, customcertid, templateid, contextid, signorder and learnername
+     */
+    public static function items_for_user(int $userid, ?int $customcertid = null, int $limit = 0): array {
+        $items = [];
+        foreach (self::waiting($userid, $customcertid) as $row) {
+            $items[] = (object) [
+                'issueid' => $row->issueid,
+                'elementid' => $row->elementid,
+                'customcertid' => $row->customcertid,
+                'templateid' => $row->templateid,
+                'contextid' => $row->contextid,
+                'signorder' => $row->signorder,
+                'learnername' => $row->learnername,
+            ];
+        }
+
+        // Cut after the order gate, not in the query: rows the gate rejects must not
+        // use up the limit.
+        return $limit > 0 ? array_slice($items, 0, $limit) : $items;
+    }
+
+    /**
+     * Counts the certificates waiting for an official.
+     *
+     * @param int $userid the signing official's Moodle account
+     * @param int|null $customcertid narrow the count to one activity
+     * @return int
+     */
+    public static function count_for_user(int $userid, ?int $customcertid = null): int {
+        return count(self::waiting($userid, $customcertid));
+    }
+
+    /**
+     * Tells whether an official may sign an issued certificate right now.
+     *
+     * The signing endpoint asks this before it spends a real signing operation, so
+     * every condition is read from the database here and nothing a browser sent is
+     * believed: the element is bound to this account, the issue belongs to a template
+     * that carries the element, the element has not already signed it, and everyone
+     * before it in the chain has.
+     *
+     * @param int $userid the account asking to sign
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id of the TTE element to sign as
+     * @return bool
+     */
+    public static function may_sign(int $userid, int $issueid, int $elementid): bool {
+        global $DB;
+
+        $signer = signer_store::get_by_element($elementid);
+        if (!$signer || !signer_store::user_may_open($signer, $userid)) {
+            return false;
+        }
+
+        $issue = $DB->get_record_sql(
+            "SELECT ci.id, ct.id AS templateid
+               FROM {customcert_issues} ci
+               JOIN {customcert} c ON ci.customcertid = c.id
+               JOIN {customcert_templates} ct ON c.templateid = ct.id
+               JOIN {customcert_pages} cp ON cp.templateid = ct.id
+               JOIN {customcert_elements} ce ON ce.pageid = cp.id AND ce.element = :element
+              WHERE ci.id = :issueid AND ce.id = :elementid",
+            ['element' => 'tte', 'issueid' => $issueid, 'elementid' => $elementid]
+        );
+        if (!$issue) {
+            return false;
+        }
+
+        return !signing_progress::is_signed($issueid, $elementid)
+            && signing_progress::predecessors_signed((int) $issue->templateid, $issueid, $elementid);
+    }
+
+    /**
+     * Finds every certificate waiting for an official, with the order gate applied.
+     *
+     * The chain is read once per template and the signatures once per batch of issues,
+     * so the cost is one query for the candidates, one per template touched and one
+     * per ISSUE_CHUNK issues, however many certificates are waiting.
+     *
+     * @param int $userid the signing official's Moodle account
+     * @param int|null $customcertid narrow the search to one activity
+     * @return \stdClass[] by course, activity name, then issue
+     */
+    protected static function waiting(int $userid, ?int $customcertid): array {
+        global $DB;
+
+        // No account is no official. A signer row bound to nobody has a null userid and
+        // can never equal a real id, so an unbound element offers its certificates to
+        // no one; this guard only spares a pointless query.
+        if ($userid <= 0) {
+            return [];
+        }
+
+        list($namefields, $nameparams) = \core_user\fields::get_sql_fullname('u');
+        $params = $nameparams + [
+            'element' => 'tte',
+            'userid' => $userid,
+            'signedstatus' => signature_log::STATUS_SIGNED,
+        ];
+        $activitysql = '';
+        if ($customcertid !== null) {
+            $activitysql = ' AND c.id = :customcertid';
+            $params['customcertid'] = $customcertid;
+        }
+
+        // A deleted account's certificate is not worth a real signing operation.
+        $candidates = $DB->get_recordset_sql(
+            "SELECT ci.id AS issueid, ce.id AS elementid, c.id AS customcertid, ct.id AS templateid,
+                    ct.contextid, c.name AS activityname, co.fullname AS coursename,
+                    $namefields AS learnername
+               FROM {customcert_issues} ci
+               JOIN {customcert} c ON ci.customcertid = c.id
+               JOIN {course} co ON c.course = co.id
+               JOIN {customcert_templates} ct ON c.templateid = ct.id
+               JOIN {customcert_pages} cp ON cp.templateid = ct.id
+               JOIN {customcert_elements} ce ON ce.pageid = cp.id AND ce.element = :element
+               JOIN {" . signer_store::TABLE . "} s ON s.elementid = ce.id
+               JOIN {user} u ON ci.userid = u.id
+              WHERE s.userid = :userid AND u.deleted = 0 $activitysql
+                AND NOT EXISTS (SELECT 1
+                                  FROM {" . signature_log::TABLE . "} sig
+                                 WHERE sig.issueid = ci.id AND sig.elementid = ce.id
+                                       AND sig.status = :signedstatus)
+           ORDER BY co.fullname ASC, c.name ASC, ci.id ASC, ce.id ASC",
+            $params
+        );
+        $rows = [];
+        foreach ($candidates as $row) {
+            $rows[] = $row;
+        }
+        $candidates->close();
+
+        if (!$rows) {
+            return [];
+        }
+
+        $signed = self::signed_by_issue(array_unique(array_map(fn($row) => (int) $row->issueid, $rows)));
+
+        // Applied here rather than in SQL: the chain order comes from two sequence
+        // columns, and signing_progress already owns that rule.
+        $chains = [];
+        $waiting = [];
+        foreach ($rows as $row) {
+            $templateid = (int) $row->templateid;
+            $chains[$templateid] ??= signing_progress::signer_elementids($templateid);
+            $position = array_search((int) $row->elementid, $chains[$templateid], true);
+            if ($position === false) {
+                continue;
+            }
+
+            $before = array_slice($chains[$templateid], 0, $position);
+            if (array_diff($before, $signed[(int) $row->issueid] ?? [])) {
+                continue;
+            }
+
+            $row->issueid = (int) $row->issueid;
+            $row->elementid = (int) $row->elementid;
+            $row->customcertid = (int) $row->customcertid;
+            $row->templateid = $templateid;
+            $row->contextid = (int) $row->contextid;
+            $row->signorder = $position + 1;
+            $waiting[] = $row;
+        }
+
+        return $waiting;
+    }
+
+    /**
+     * Reads which elements have signed each of a set of issues.
+     *
+     * @param int[] $issueids the customcert_issues ids
+     * @return array element ids that have signed, keyed by issue id
+     */
+    protected static function signed_by_issue(array $issueids): array {
+        global $DB;
+
+        $signed = [];
+        foreach (array_chunk($issueids, self::ISSUE_CHUNK) as $chunk) {
+            list($insql, $inparams) = $DB->get_in_or_equal($chunk, SQL_PARAMS_NAMED, 'issue');
+            $records = $DB->get_recordset_sql(
+                "SELECT issueid, elementid
+                   FROM {" . signature_log::TABLE . "}
+                  WHERE status = :signedstatus AND issueid $insql",
+                $inparams + ['signedstatus' => signature_log::STATUS_SIGNED]
+            );
+            foreach ($records as $record) {
+                $signed[(int) $record->issueid][] = (int) $record->elementid;
+            }
+            $records->close();
+        }
+
+        return $signed;
+    }
+}
