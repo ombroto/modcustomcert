@@ -61,6 +61,41 @@ class element extends \mod_customcert\element {
                 \html_writer::div(get_string('niklocked', 'customcertelement_tte'), 'text-muted'));
         }
 
+        // Who may open the passphrase link. The token says which element is being
+        // signed; this says who is allowed to sign it. An email address or a username
+        // is typed rather than picked from a list, because core's user selector runs
+        // through core_user_search_identity and needs moodle/user:viewalldetails in the
+        // system context - a manager-only capability - while this form is also used by
+        // editing teachers, for whom the selector would simply never find anyone.
+        $mform->addElement('text', 'signeruser', get_string('signeruser', 'customcertelement_tte'),
+            ['size' => 50]);
+        $mform->setType('signeruser', PARAM_RAW_TRIMMED);
+        $mform->addHelpButton('signeruser', 'signeruser', 'customcertelement_tte');
+
+        $signerlocked = $this->signer_user_is_locked();
+
+        if (!$signerlocked) {
+            // Not added when the field is frozen. A rule on a field nobody can type in
+            // would make an element whose bound account has since been deleted
+            // impossible to save at all, and so impossible to repair.
+            $mform->addRule('signeruser', get_string('required'), 'required', null, 'client');
+
+            // A no-submit button, so pressing it redraws the form with the answer and
+            // keeps everything else the operator has typed. It is a convenience, not the
+            // gate: validate_form_elements() is what nothing gets past, and it runs
+            // whether or not this was ever pressed.
+            $mform->registerNoSubmitButton('signerusercheck');
+            $mform->addElement('submit', 'signerusercheck',
+                get_string('signerusercheck', 'customcertelement_tte'));
+        } else {
+            // Same pairing as the NIK above: hardFreeze on its own would drop the field
+            // from the submitted data, so the value is pinned as a constant too.
+            $mform->hardFreeze('signeruser');
+            $mform->setConstant('signeruser', $this->bound_signer_identity());
+        }
+
+        $mform->addElement('static', 'signeruserstatus', '', '');
+
         $tampilanoptions = [
             'invisible' => get_string('tampilaninvisible', 'customcertelement_tte'),
             'visible' => get_string('tampilanvisible', 'customcertelement_tte'),
@@ -127,6 +162,122 @@ class element extends \mod_customcert\element {
     }
 
     /**
+     * Whether the signing account may no longer be changed on this element.
+     *
+     * It is locked from the moment a passphrase has been accepted. Without the lock an
+     * editing teacher could point the element at a different account after the official
+     * had already approved it, and the certificate's record of who signed would name
+     * the wrong person - the misattribution this whole requirement exists to prevent.
+     *
+     * A row left over from before accounts were required is verified but names nobody,
+     * and locking that would leave an element no one could ever repair.
+     *
+     * @return bool
+     */
+    protected function signer_user_is_locked(): bool {
+        $record = signer_store::get_by_element((int) $this->get_id());
+
+        return $record
+            && $record->status === signer_store::STATUS_VERIFIED
+            && signer_store::has_signer_user($record);
+    }
+
+    /**
+     * Returns the text that identifies the account currently bound to this element.
+     *
+     * The username rather than the email address: it is what the operator can type back
+     * in, and it does not change under them when the official updates their profile.
+     *
+     * @return string empty when no account is bound or the account has gone
+     */
+    protected function bound_signer_identity(): string {
+        $user = signer_lookup::get_bound_user(signer_store::get_signer_userid((int) $this->get_id()));
+
+        return $user ? (string) $user->username : '';
+    }
+
+    /**
+     * Resolves typed text to an account.
+     *
+     * No caching here on purpose. edit_element.php validates on one element object and
+     * then builds a second one to save with, so anything remembered on $this would be
+     * thrown away between the two questions. signer_lookup holds the memo instead.
+     *
+     * @param string $query an email address or a username
+     * @return \stdClass ->user and ->reason, as signer_lookup::resolve returns them
+     */
+    protected function resolve_signer(string $query): \stdClass {
+        return signer_lookup::resolve($query);
+    }
+
+    /**
+     * Returns the context of the template this element belongs to.
+     *
+     * @return int the context id
+     */
+    protected function get_template_contextid(): int {
+        global $DB;
+
+        $templateid = $DB->get_field('customcert_pages', 'templateid',
+            ['id' => $this->get_pageid()], MUST_EXIST);
+
+        return (int) $DB->get_field('customcert_templates', 'contextid',
+            ['id' => $templateid], MUST_EXIST);
+    }
+
+    /**
+     * Saves the element, then binds its passphrase link to the account that was typed.
+     *
+     * The binding is deliberately done after the parent rather than inside
+     * save_unique_data(): a new element has no id until the parent has inserted it, and
+     * the signer row is keyed by that id.
+     *
+     * @param \stdClass $data the form data
+     * @return bool|int whatever the parent reports
+     */
+    public function save_form_elements($data) {
+        $result = parent::save_form_elements($data);
+
+        $this->persist_signer_user($data);
+
+        return $result;
+    }
+
+    /**
+     * Stores the user id of the account that may open this element's passphrase link.
+     *
+     * What is stored is the id, never the text that was typed. An email address is a
+     * thing a person changes; the moment they did, text kept here would stop matching
+     * them and the link would quietly belong to nobody.
+     *
+     * @param \stdClass $data the form data
+     */
+    protected function persist_signer_user($data): void {
+        $elementid = (int) $this->get_id();
+
+        if (empty($elementid) || $this->signer_user_is_locked()) {
+            return;
+        }
+
+        $result = $this->resolve_signer((string) ($data->signeruser ?? ''));
+
+        if ($result->user === null) {
+            // validate_form_elements() refuses the save before this is reached, so
+            // getting here means the form was bypassed. Leave the binding untouched
+            // rather than clearing it: no account is not the same as a wrong one.
+            return;
+        }
+
+        $newuserid = (int) $result->user->id;
+        $previous = signer_store::set_signer_user($elementid, $newuserid);
+
+        if ($previous !== $newuserid) {
+            event\signer_user_set::create_for_element($elementid, $this->get_template_contextid(),
+                $previous, $newuserid)->trigger();
+        }
+    }
+
+    /**
      * Performs validation on the element values.
      *
      * @param array $data the submitted data
@@ -145,6 +296,17 @@ class element extends \mod_customcert\element {
         // Zero is not allowed for either: a box with no size cannot hold a signature.
         $errors += \mod_customcert\element_helper::validate_form_element_width($data, false);
         $errors += \mod_customcert\element_helper::validate_form_element_height($data, false);
+
+        // The real gate on the signing account. The check button beside the field is a
+        // convenience the operator can walk straight past, so the account is resolved
+        // again here on every save, and a save that cannot name an account is refused.
+        if (!$this->signer_user_is_locked()) {
+            $result = $this->resolve_signer((string) ($data['signeruser'] ?? ''));
+
+            if ($result->user === null) {
+                $errors['signeruser'] = get_string($result->reason, 'customcertelement_tte');
+            }
+        }
 
         return $errors;
     }
@@ -198,6 +360,13 @@ class element extends \mod_customcert\element {
                     'when' => userdate($record->timemodified),
                     'reason' => s($record->lastfailure),
                 ]), 'text-danger mt-2');
+        }
+
+        // A link with no account behind it opens for nobody, so saying so here is what
+        // stops an operator copying it out and waiting for a reply that cannot come.
+        if (!signer_store::has_signer_user($record)) {
+            $out .= \html_writer::div(
+                get_string('signerusernotsetlink', 'customcertelement_tte'), 'text-warning mt-2');
         }
 
         if (signer_store::token_is_live($record)) {
@@ -269,6 +438,8 @@ class element extends \mod_customcert\element {
      * @param \MoodleQuickForm $mform the edit_form instance
      */
     public function definition_after_data($mform) {
+        $this->populate_signer_fields($mform);
+
         if (!empty($this->get_data())) {
             $ttedata = json_decode($this->get_data());
 
@@ -291,6 +462,71 @@ class element extends \mod_customcert\element {
         }
 
         parent::definition_after_data($mform);
+    }
+
+    /**
+     * Fills in the signing account field and the notice that sits under it.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    protected function populate_signer_fields($mform): void {
+        if (!$mform->elementExists('signeruser') || !$mform->elementExists('signeruserstatus')) {
+            return;
+        }
+
+        $typed = trim((string) $mform->getSubmitValue('signeruser'));
+        $pressedcheck = (string) $mform->getSubmitValue('signerusercheck') !== '';
+        $bound = signer_lookup::get_bound_user(signer_store::get_signer_userid((int) $this->get_id()));
+
+        // Only when nothing was typed: a redraw must show the operator what they wrote,
+        // not quietly replace it with what is already stored.
+        if ($typed === '' && $bound) {
+            $mform->getElement('signeruser')->setValue($bound->username);
+        }
+
+        $mform->getElement('signeruserstatus')->setValue(
+            $this->render_signer_notice($typed, $pressedcheck, $bound));
+    }
+
+    /**
+     * Builds the notice shown under the signing account field.
+     *
+     * The full name is shown whenever an account is known, so the operator can see they
+     * have reached the person they meant rather than someone with a similar address.
+     *
+     * @param string $typed what the operator has in the field
+     * @param bool $pressedcheck whether they asked for the account to be checked
+     * @param \stdClass|null $bound the account currently bound to this element
+     * @return string html
+     */
+    protected function render_signer_notice(string $typed, bool $pressedcheck, ?\stdClass $bound): string {
+        if ($this->signer_user_is_locked()) {
+            $name = $bound ? fullname($bound) : '';
+
+            return \html_writer::div(
+                get_string('signeruserlocked', 'customcertelement_tte', $name), 'text-muted');
+        }
+
+        if ($pressedcheck && $typed !== '') {
+            $result = $this->resolve_signer($typed);
+
+            if ($result->user === null) {
+                return \html_writer::div(
+                    get_string($result->reason, 'customcertelement_tte'), 'text-danger');
+            }
+
+            return \html_writer::div(
+                get_string('signeruserfound', 'customcertelement_tte', fullname($result->user)),
+                'text-success font-weight-bold');
+        }
+
+        if ($bound) {
+            return \html_writer::div(
+                get_string('signeruserbound', 'customcertelement_tte', fullname($bound)), 'text-muted');
+        }
+
+        return \html_writer::div(
+            get_string('signerusernotset', 'customcertelement_tte'), 'text-warning');
     }
 
     /**

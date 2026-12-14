@@ -103,6 +103,7 @@ class signer_store {
         $now = time();
         $record = new \stdClass();
         $record->elementid = $elementid;
+        $record->userid = null;
         $record->passphrase = null;
         $record->status = self::STATUS_PENDING;
         $record->token = self::generate_token();
@@ -136,6 +137,68 @@ class signer_store {
         $DB->update_record(self::TABLE, $record);
 
         return $record;
+    }
+
+    /**
+     * Binds the element's passphrase link to a Moodle account.
+     *
+     * @param int $elementid the customcert_elements id
+     * @param int|null $userid the account allowed to open the link, or null to unbind
+     * @return int|null the account that was bound before this call
+     */
+    public static function set_signer_user(int $elementid, ?int $userid): ?int {
+        global $DB;
+
+        $record = self::ensure_row($elementid);
+        $previous = isset($record->userid) ? (int) $record->userid : null;
+
+        if ($previous === $userid) {
+            return $previous;
+        }
+
+        $record->userid = $userid;
+        $record->timemodified = time();
+        $DB->update_record(self::TABLE, $record);
+
+        return $previous;
+    }
+
+    /**
+     * Returns the account bound to an element's passphrase link.
+     *
+     * @param int $elementid the customcert_elements id
+     * @return int|null null when no account has been set
+     */
+    public static function get_signer_userid(int $elementid): ?int {
+        $record = self::get_by_element($elementid);
+
+        return $record && !empty($record->userid) ? (int) $record->userid : null;
+    }
+
+    /**
+     * Whether a signer row names the account that may open its link.
+     *
+     * A row made before signer login was required names nobody. Such a row is still
+     * honoured everywhere a passphrase that was already verified is read, so the
+     * certificates relying on it keep working - but nobody can open its link until an
+     * operator says whose it is, because "no account" must never mean "any account".
+     *
+     * @param \stdClass $record a row from this table
+     * @return bool
+     */
+    public static function has_signer_user(\stdClass $record): bool {
+        return !empty($record->userid);
+    }
+
+    /**
+     * Whether this logged in user is the official the link was issued to.
+     *
+     * @param \stdClass $record a row from this table
+     * @param int $userid the logged in user
+     * @return bool
+     */
+    public static function user_may_open(\stdClass $record, int $userid): bool {
+        return self::has_signer_user($record) && (int) $record->userid === $userid;
     }
 
     /**

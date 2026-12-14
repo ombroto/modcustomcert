@@ -33,4 +33,21 @@ $definitions = [
         'simpledata' => true,
         'ttl' => 3600,
     ],
+    // Counts how often each operator has asked whether an address has an account on
+    // this site. Keyed by the operator's user id rather than scoped to their session,
+    // so logging out and back in does not hand out a fresh allowance.
+    // Counts how often each account has already been refused on each token, so a
+    // forwarded link being reloaded cannot bury the site's log under one incident.
+    'denialrate' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 3600,
+    ],
+    'lookuprate' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 3600,
+    ],
 ];

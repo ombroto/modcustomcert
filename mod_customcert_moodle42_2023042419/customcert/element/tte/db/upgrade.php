@@ -118,5 +118,25 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026080721, 'customcertelement', 'tte');
     }
 
+    if ($oldversion < 2026080730) {
+        // Which Moodle account may open this element's passphrase link. The signing
+        // official now has to log in, and the token alone only says which element is
+        // being signed - this column is what says who.
+        //
+        // Deliberately nullable, and deliberately left null here. Rows that exist on a
+        // live site were made before any account was required, and a column filled with
+        // a guess would bind a link to the wrong person. A verified row with no account
+        // keeps working for the certificates that already rely on it; the next time its
+        // passphrase is supplied, an account has to be set first.
+        $table = new xmldb_table('customcert_tte_signer');
+        $field = new xmldb_field('userid', XMLDB_TYPE_INTEGER, '10', null, null, null, null, 'elementid');
+
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_plugin_savepoint(true, 2026080730, 'customcertelement', 'tte');
+    }
+
     return true;
 }

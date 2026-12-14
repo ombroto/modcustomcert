@@ -42,6 +42,12 @@ class rate_limiter {
     /** @var int renders allowed per token per hour, being far more than a person needs. */
     const PREVIEWS_PER_HOUR = 20;
 
+    /** @var int account lookups allowed per operator per hour. */
+    const LOOKUPS_PER_HOUR = 20;
+
+    /** @var int refusals logged per token per hour before the log stops being written. */
+    const DENIALS_LOGGED_PER_HOUR = 5;
+
     /**
      * Records a preview request and says whether it may go ahead.
      *
@@ -61,6 +67,60 @@ class rate_limiter {
         }
 
         $cache->set($token, $used + 1);
+
+        return true;
+    }
+
+    /**
+     * Records an account lookup by one operator and says whether it may go ahead.
+     *
+     * The signer field answers "does this address have an account here", and the people
+     * who may ask hold mod/customcert:manage - editing teachers included, who have no
+     * business enumerating the user table. One operator gets enough lookups to set up
+     * the certificates in front of them and not enough to walk a list of addresses.
+     *
+     * @param int $userid the operator doing the looking
+     * @return bool false when this operator has had their share for now
+     */
+    public static function allow_user_lookup(int $userid): bool {
+        $cache = \cache::make('customcertelement_tte', 'lookuprate');
+
+        $key = (string) $userid;
+        $used = (int) $cache->get($key);
+
+        if ($used >= self::LOOKUPS_PER_HOUR) {
+            return false;
+        }
+
+        $cache->set($key, $used + 1);
+
+        return true;
+    }
+
+    /**
+     * Says whether a refusal on a passphrase link is still worth writing to the log.
+     *
+     * The refusal itself never stops: whoever is holding the link is turned away every
+     * time. What is rationed is the record of it. A forwarded link in the hands of
+     * someone who keeps reloading would otherwise fill the site's log with thousands of
+     * identical lines, and the one incident an administrator needs to notice would be
+     * the hardest thing in there to see.
+     *
+     * @param string $token the token being refused
+     * @param int $userid who is being refused
+     * @return bool false when this pair has already been logged enough for now
+     */
+    public static function allow_denial_log(string $token, int $userid): bool {
+        $cache = \cache::make('customcertelement_tte', 'denialrate');
+
+        $key = $userid . '_' . $token;
+        $used = (int) $cache->get($key);
+
+        if ($used >= self::DENIALS_LOGGED_PER_HOUR) {
+            return false;
+        }
+
+        $cache->set($key, $used + 1);
 
         return true;
     }
