@@ -1,0 +1,175 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Works out how far an issued certificate has got along its chain of signers.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+/**
+ * Works out how far an issued certificate has got along its chain of signers.
+ *
+ * Each official signs the document the previous one produced, so a signer may only
+ * go when everyone before them has, and the certificate is only finished when the
+ * last one has. The answer is always read from the signature log against the
+ * template as it is now, never remembered: an official added to the template after
+ * others have signed reopens the chain, and an answer frozen at issue time would
+ * hide that.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class signing_progress {
+
+    /**
+     * Returns the template's TTE element ids in the order they sign.
+     *
+     * @param int $templateid the customcert_templates id
+     * @return int[] element ids, counting from position zero
+     */
+    public static function signer_elementids(int $templateid): array {
+        global $DB;
+
+        // The same traversal mod_customcert\template::generate_pdf() uses to collect
+        // the signers it sends to the service: pages by sequence, then elements by
+        // sequence. If the two ever disagree a certificate is signed out of order.
+        $records = $DB->get_records_sql(
+            "SELECT ce.id
+               FROM {customcert_elements} ce
+               JOIN {customcert_pages} cp ON ce.pageid = cp.id
+              WHERE cp.templateid = :templateid AND ce.element = :element
+           ORDER BY cp.sequence ASC, ce.sequence ASC",
+            ['templateid' => $templateid, 'element' => 'tte']
+        );
+
+        return array_map('intval', array_keys($records));
+    }
+
+    /**
+     * Returns an element's place in the signing chain.
+     *
+     * @param int $templateid the customcert_templates id
+     * @param int $elementid the customcert_elements id
+     * @return int|null the place counting from one, or null when it is not a TTE element of this template
+     */
+    public static function order_of(int $templateid, int $elementid): ?int {
+        $position = array_search($elementid, self::signer_elementids($templateid), true);
+
+        return $position === false ? null : $position + 1;
+    }
+
+    /**
+     * Returns the elements that have signed an issued certificate.
+     *
+     * @param int $issueid the customcert_issues id
+     * @return int[] element ids
+     */
+    public static function signed_elementids(int $issueid): array {
+        global $DB;
+
+        $records = $DB->get_records_sql(
+            "SELECT DISTINCT elementid
+               FROM {" . signature_log::TABLE . "}
+              WHERE issueid = :issueid AND status = :status",
+            ['issueid' => $issueid, 'status' => signature_log::STATUS_SIGNED]
+        );
+
+        return array_map('intval', array_keys($records));
+    }
+
+    /**
+     * Tells whether one official has signed an issued certificate.
+     *
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id
+     * @return bool
+     */
+    public static function is_signed(int $issueid, int $elementid): bool {
+        return in_array($elementid, self::signed_elementids($issueid), true);
+    }
+
+    /**
+     * Tells whether everyone ahead of an official in the chain has signed.
+     *
+     * @param int $templateid the customcert_templates id
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id of the official about to sign
+     * @return bool false also when the element is not a signer of this template
+     */
+    public static function predecessors_signed(int $templateid, int $issueid, int $elementid): bool {
+        $chain = self::signer_elementids($templateid);
+        $position = array_search($elementid, $chain, true);
+        if ($position === false) {
+            return false;
+        }
+
+        $before = array_slice($chain, 0, $position);
+
+        return !array_diff($before, self::signed_elementids($issueid));
+    }
+
+    /**
+     * Tells whether every official the template names has signed.
+     *
+     * @param int $templateid the customcert_templates id
+     * @param int $issueid the customcert_issues id
+     * @return bool false for a template with nothing to sign: no signatures is not a finished chain
+     */
+    public static function is_complete(int $templateid, int $issueid): bool {
+        $chain = self::signer_elementids($templateid);
+
+        return $chain && self::signed_count($templateid, $issueid) === count($chain);
+    }
+
+    /**
+     * Counts how many of the template's officials have signed.
+     *
+     * @param int $templateid the customcert_templates id
+     * @param int $issueid the customcert_issues id
+     * @return int
+     */
+    public static function signed_count(int $templateid, int $issueid): int {
+        // Counted against the chain as it stands, so a signature by an official since
+        // removed from the template cannot make the certificate look further along.
+        return count(array_intersect(self::signer_elementids($templateid), self::signed_elementids($issueid)));
+    }
+
+    /**
+     * Tells whether a certificate was fully signed before signatures were logged.
+     *
+     * The participant-driven code this replaced kept a signed file only when every
+     * signature had succeeded, so a kept file with no log rows is fully signed by
+     * construction - its rows simply predate the table. Once the issue has any row
+     * the rows are the authority and this is false.
+     *
+     * @param \context $context the certificate activity context
+     * @param int $issueid the customcert_issues id
+     * @return bool
+     */
+    public static function is_legacy_complete(\context $context, int $issueid): bool {
+        global $DB;
+
+        if ($DB->record_exists(signature_log::TABLE, ['issueid' => $issueid])) {
+            return false;
+        }
+
+        return signed_store::get($context, $issueid) !== null;
+    }
+}
