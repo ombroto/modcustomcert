@@ -326,6 +326,47 @@ final class signing_session_test extends advanced_testcase {
     }
 
     /**
+     * A certificate already being signed in another tab is refused, not signed again.
+     *
+     * Two requests that both got past the re-check would both call the service, and the
+     * second would stack its signature onto the document it read before the first stored
+     * its result - dropping a signature from a legally signed certificate with both rows
+     * saying signed. The lock is what makes that impossible.
+     */
+    public function test_a_certificate_already_being_signed_is_refused(): void {
+        $fixture = $this->build_issued_certificate();
+
+        $other = \core\lock\lock_config::get_lock_factory(signing_session::LOCK_TYPE)
+            ->get_lock($fixture->issueid . '_' . $fixture->elementids[0], 0);
+        $this->assertNotFalse($other);
+
+        $result = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+        $other->release();
+
+        $this->assertFalse($result->signed);
+        $this->assertSame('alreadysigned', $result->reason);
+        $this->assertSame([], capturing_signing_session::$calls);
+        $this->assertNull(signed_store::get($fixture->context, $fixture->issueid));
+    }
+
+    /**
+     * A failed signature releases the lock, so the official can try again at once.
+     */
+    public function test_the_lock_is_released_after_a_failure(): void {
+        $fixture = $this->build_issued_certificate();
+        capturing_signing_session::$throw = new \moodle_exception('signfailed', 'customcertelement_tte');
+
+        capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $again = \core\lock\lock_config::get_lock_factory(signing_session::LOCK_TYPE)
+            ->get_lock($fixture->issueid . '_' . $fixture->elementids[0], 0);
+        $this->assertNotFalse($again);
+        $again->release();
+    }
+
+    /**
      * The passphrase travels to the service and goes no further.
      */
     public function test_the_passphrase_reaches_the_service_and_no_store(): void {

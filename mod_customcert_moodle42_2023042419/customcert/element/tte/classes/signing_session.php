@@ -38,6 +38,12 @@ namespace customcertelement_tte;
  * previous official produced, read back out of signed_store. Re-rendering for a later
  * official would quietly throw away the signatures already on the certificate.
  *
+ * Because the signatures stack, two requests signing one element at once would be worse
+ * than a wasted operation: the second would sign the base document it read before the
+ * first stored its result, and the first signature would vanish from the stored file
+ * with both log rows still saying signed. A core lock per (issue, element) covers
+ * reading the base, calling the service and both writes, so that cannot happen.
+ *
  * @package    customcertelement_tte
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
@@ -60,6 +66,12 @@ class signing_session {
 
     /** @var string the certificate cannot be signed through this element at all. */
     const REASON_NOT_SIGNABLE = 'issuenotsignable';
+
+    /** @var string the lock factory that serialises signing one element of one issue. */
+    const LOCK_TYPE = 'customcertelement_tte_sign';
+
+    /** @var int seconds to wait for the lock before telling the official it is being signed. */
+    const LOCK_TIMEOUT = 5;
 
     /**
      * Signs one issued certificate as one official.
@@ -106,55 +118,94 @@ class signing_session {
             return self::refused(self::REASON_NOT_SIGNABLE);
         }
 
-        if ($order === 1) {
-            // Rendered for signing, not for reading: the learner's copy of an unfinished
-            // certificate carries the PREVIEW watermark, and sending that to the service
-            // would bake "not a valid certificate" into the signed document forever.
-            $content = $template->generate_pdf(false, (int) $issue->userid, true, true);
-            $filename = self::filename_for($template);
-        } else {
-            // Never re-rendered: a fresh render carries none of the signatures already
-            // applied, so signing it would replace the chain rather than extend it.
-            $stored = signed_store::get($context, $issueid);
-            if (!$stored) {
-                return self::refused(self::REASON_NO_PARTIAL);
-            }
-            $content = $stored->get_content();
-            $filename = $stored->get_filename();
-        }
-
-        // Read again, as late as it can be: two tabs can both pass the gate above while
-        // the first is still rendering, and a signing operation spent twice on the same
-        // element is a real cost that cannot be taken back.
-        if (signing_progress::is_signed($issueid, $elementid)) {
+        // From here to the last write is one certificate's critical section, held per
+        // (issue, element) so only the same official double-submitting ever waits. Two
+        // tabs that both got past the re-check would both call BSrE, and the second
+        // would stack its signature onto the document it read before the first stored
+        // its result - quietly dropping a signature from a legally signed certificate,
+        // with both rows saying signed and nothing in the table to show it happened.
+        // The base document is read inside the lock for exactly that reason.
+        $lock = self::get_lock($issueid, $elementid);
+        if (!$lock) {
+            // Someone is signing this very element right now; that is the honest answer,
+            // not a stack trace. The browser's loop moves on and the certificate stays in
+            // the queue if the other request fails.
             return self::refused(self::REASON_ALREADY_SIGNED);
         }
 
-        $learner = \core_user::get_user((int) $issue->userid, '*', MUST_EXIST);
-
         try {
-            $documentid = null;
-            $signed = static::send_to_service($content, $filename,
-                $element->get_signer_info($learner, $passphrase), $documentid);
-        } catch (\moodle_exception $e) {
-            // The error code only. A message can echo back whatever the service chose to
-            // say, and this row outlives the request the passphrase lived in.
-            signature_log::record_failed($issueid, $element, $order, $e);
+            if ($order === 1) {
+                // Rendered for signing, not for reading: the learner's copy of an unfinished
+                // certificate carries the PREVIEW watermark, and sending that to the service
+                // would bake "not a valid certificate" into the signed document forever.
+                $content = $template->generate_pdf(false, (int) $issue->userid, true, true);
+                $filename = self::filename_for($template);
+            } else {
+                // Never re-rendered: a fresh render carries none of the signatures already
+                // applied, so signing it would replace the chain rather than extend it.
+                $stored = signed_store::get($context, $issueid);
+                if (!$stored) {
+                    return self::refused(self::REASON_NO_PARTIAL);
+                }
+                $content = $stored->get_content();
+                $filename = $stored->get_filename();
+            }
 
-            return self::refused($e->errorcode);
+            // Read again, as late as it can be: two tabs can both pass the gate above while
+            // the first is still rendering, and a signing operation spent twice on the same
+            // element is a real cost that cannot be taken back.
+            if (signing_progress::is_signed($issueid, $elementid)) {
+                return self::refused(self::REASON_ALREADY_SIGNED);
+            }
+
+            $learner = \core_user::get_user((int) $issue->userid, '*', MUST_EXIST);
+
+            try {
+                $documentid = null;
+                $signed = static::send_to_service($content, $filename,
+                    $element->get_signer_info($learner, $passphrase), $documentid);
+            } catch (\moodle_exception $e) {
+                // The error code only. A message can echo back whatever the service chose to
+                // say, and this row outlives the request the passphrase lived in.
+                signature_log::record_failed($issueid, $element, $order, $e);
+
+                return self::refused($e->errorcode);
+            }
+
+            // Kept whatever state it is in: partial or complete, this is what the next
+            // official signs. Whether the certificate is valid is read from the signature
+            // rows, never from the presence of this file.
+            signed_store::store($context, $issueid, $filename, $signed);
+            signature_log::record_signed($issueid, $element, $order, $documentid);
+
+            return (object) [
+                'signed' => true,
+                'complete' => signing_progress::is_complete((int) $templaterecord->id, $issueid),
+                'reason' => null,
+            ];
+        } finally {
+            // Released whatever happened, including on a thrown exception, so a failed
+            // signature cannot strand the element until the lock times out.
+            $lock->release();
         }
+    }
 
-        // Kept whatever state it is in: partial or complete, this is what the next
-        // official signs. Whether the certificate is valid is read from the signature
-        // rows, never from the presence of this file.
-        signed_store::store($context, $issueid, $filename, $signed);
-        signature_log::record_signed($issueid, $element, $order, $documentid);
-
-        return (object) [
-            'signed' => true,
-            'complete' => signing_progress::is_complete((int) $templaterecord->id, $issueid),
-            'reason' => null,
-        ];
+    /**
+     * Takes the lock that lets one request at a time sign one element of one issue.
+     *
+     * Core's lock API rather than anything this plugin keeps: no cache, no session flag
+     * and no extra table, because the passphrase rules forbid new state on this path and
+     * a lock the database already manages needs none. A hung service holds the lock until
+     * it times out, which is accepted: nobody but the same official on the same
+     * certificate is waiting on it.
+     *
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id
+     * @return \core\lock\lock|false the lock, or false when someone else holds it
+     */
+    protected static function get_lock(int $issueid, int $elementid) {
+        return \core\lock\lock_config::get_lock_factory(self::LOCK_TYPE)
+            ->get_lock($issueid . '_' . $elementid, self::LOCK_TIMEOUT);
     }
 
     /**
