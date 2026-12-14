@@ -376,18 +376,18 @@ class template {
                 }
             }
 
-            // A TTE element makes the certificate legally signed: the document has to
-            // go through the external signing service before it can be handed out.
-            // Skip this while previewing the template so designing it doesn't burn real
-            // signatures - the TTE element already draws a placeholder for that case.
+            // A TTE element makes the certificate legally signed, and only the official's
+            // signing session can do that. Everyone else gets the stored signed file or a
+            // watermarked preview. Skip this while previewing the template: the TTE element
+            // already draws a placeholder for that case.
             if ($ttesigners && !$preview) {
-                $signedcontent = $this->get_signed_certificate($pdf, $filename, $user, $customcert, $ttesigners);
+                $content = $this->get_certificate_document($pdf, $user, $customcert);
 
                 if ($return) {
-                    return $signedcontent;
+                    return $content;
                 }
 
-                certificate::send_pdf_content($signedcontent, $filename, $deliveryoption);
+                certificate::send_pdf_content($content, $filename, $deliveryoption);
                 return;
             }
 
@@ -459,7 +459,7 @@ class template {
      *
      * @return bool
      */
-    protected function has_tte_element(): bool {
+    public function has_tte_element(): bool {
         global $DB;
 
         $sql = "SELECT 1
@@ -473,22 +473,19 @@ class template {
     }
 
     /**
-     * Returns the signed PDF for a certificate, signing it only the first time.
+     * Returns the bytes a learner is handed for a certificate carrying a TTE element.
      *
-     * A signed certificate cannot be reproduced: every trip to the TTE service spends
-     * a signing operation and stamps a different time, so the document a learner was
-     * handed only stays that document if it is kept. Keeping it is also what lets the
-     * QR code printed inside it lead back to the very file it was printed in.
+     * A learner's download never signs. Signing needs the official's own passphrase, which
+     * only the signing session has, so the only signed document that can exist here is one
+     * already stored. Everything short of a fully signed document gets the PREVIEW marks
+     * instead, so nobody mistakes an unsigned page for the legal one.
      *
      * @param \pdf $pdf the rendered, unsigned certificate
-     * @param string $filename the certificate filename
      * @param \stdClass $user the user the certificate belongs to
      * @param \stdClass|false $customcert the certificate activity, false when there is none
-     * @param \customcertelement_tte\element[] $ttesigners the elements naming the signers, in order
-     * @return string the signed PDF bytes
+     * @return string the PDF bytes
      */
-    protected function get_signed_certificate($pdf, string $filename, \stdClass $user, $customcert,
-            array $ttesigners): string {
+    protected function get_certificate_document(\pdf $pdf, \stdClass $user, $customcert): string {
         global $DB;
 
         $context = $this->get_context();
@@ -500,42 +497,22 @@ class template {
             $issue = $issues ? reset($issues) : false;
         }
 
-        if ($issue && $stored = \customcertelement_tte\signed_store::get($context, (int) $issue->id)) {
-            return $stored->get_content();
-        }
+        if ($issue) {
+            $issueid = (int) $issue->id;
+            $stored = \customcertelement_tte\signed_store::get($context, $issueid);
 
-        $issueid = $issue ? (int) $issue->id : 0;
-        $content = $pdf->Output('', 'S');
-        $complete = true;
-
-        // Each official signs the document the one before them produced, so the
-        // signatures stack rather than replace one another.
-        foreach (array_values($ttesigners) as $index => $signer) {
-            $order = $index + 1;
-
-            try {
-                $documentid = null;
-                $content = \customcertelement_tte\api_client::sign_pdf(
-                    $content, $filename, $signer->get_signer_info($user), $documentid);
-                \customcertelement_tte\signature_log::record_signed($issueid, $signer, $order, $documentid);
-            } catch (\moodle_exception $e) {
-                // Hand over what has been signed rather than nothing at all. The
-                // document says nothing about the signature that is missing, so the log
-                // is where that shows.
-                \customcertelement_tte\signature_log::record_failed($issueid, $signer, $order, $e);
-                $complete = false;
-                break;
+            // A stored file is not proof of a finished chain: it may hold only the first
+            // signatures. Certificates from before the signature table have no rows to
+            // count, but the old code stored only a fully signed file, so they qualify too.
+            if ($stored && (\customcertelement_tte\signing_progress::is_complete($this->id, $issueid)
+                    || \customcertelement_tte\signing_progress::is_legacy_complete($context, $issueid))) {
+                return $stored->get_content();
             }
         }
 
-        // Only a fully signed certificate is kept. Storing a partial one would freeze
-        // it: every later download would reuse the file and the missing signature would
-        // never be applied.
-        if ($issue && $complete) {
-            \customcertelement_tte\signed_store::store($context, (int) $issue->id, $filename, $content);
-        }
+        \customcertelement_tte\watermark::apply($pdf);
 
-        return $content;
+        return $pdf->Output('', 'S');
     }
 
     /**
