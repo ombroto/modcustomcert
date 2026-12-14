@@ -131,6 +131,7 @@ class signing_queue {
                JOIN {customcert_templates} ct ON c.templateid = ct.id
                JOIN {customcert_pages} cp ON cp.templateid = ct.id
                JOIN {customcert_elements} ce ON ce.pageid = cp.id AND ce.element = :element
+               JOIN {user} u ON ci.userid = u.id AND u.deleted = 0
               WHERE ci.id = :issueid AND ce.id = :elementid",
             ['element' => 'tte', 'issueid' => $issueid, 'elementid' => $elementid]
         );
@@ -220,8 +221,8 @@ class signing_queue {
                 continue;
             }
 
-            $before = array_slice($chains[$templateid], 0, $position);
-            if (array_diff($before, $signed[(int) $row->issueid] ?? [])) {
+            if (!signing_progress::predecessors_in($chains[$templateid], (int) $row->elementid,
+                    $signed[(int) $row->issueid] ?? [])) {
                 continue;
             }
 

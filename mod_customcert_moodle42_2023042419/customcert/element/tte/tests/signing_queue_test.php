@@ -247,4 +247,23 @@ final class signing_queue_test extends advanced_testcase {
         $this->assertSame(['Alpha', 'Beta'], array_column($activities, 'activityname'));
         $this->assertSame([2, 1], array_column($activities, 'pending'));
     }
+
+    /**
+     * A deleted learner's certificate is neither offered nor authorised.
+     */
+    public function test_a_deleted_learner_is_neither_offered_nor_signable(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $me = $this->getDataGenerator()->create_user();
+        $a = $this->build_activity($course, 'Mine', [$me->id]);
+        $learnerid = $DB->get_field('customcert_issues', 'userid', ['id' => $a->issueids[0]], MUST_EXIST);
+
+        $this->assertTrue(signing_queue::may_sign($me->id, $a->issueids[0], $a->elementids[0]));
+
+        delete_user($DB->get_record('user', ['id' => $learnerid], '*', MUST_EXIST));
+
+        $this->assertSame(0, signing_queue::count_for_user($me->id));
+        $this->assertFalse(signing_queue::may_sign($me->id, $a->issueids[0], $a->elementids[0]));
+    }
 }

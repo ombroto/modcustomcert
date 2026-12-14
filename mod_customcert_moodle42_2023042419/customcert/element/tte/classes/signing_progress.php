@@ -114,15 +114,27 @@ class signing_progress {
      * @return bool false also when the element is not a signer of this template
      */
     public static function predecessors_signed(int $templateid, int $issueid, int $elementid): bool {
-        $chain = self::signer_elementids($templateid);
+        return self::predecessors_in(self::signer_elementids($templateid), $elementid, self::signed_elementids($issueid));
+    }
+
+    /**
+     * Applies the order rule to a chain and a signed set already in hand.
+     *
+     * Pure, so a caller gating many issues can read the chain once per template and the
+     * signatures in bulk without keeping a second copy of the rule that could drift.
+     *
+     * @param int[] $chain the template's element ids in signing order
+     * @param int $elementid the customcert_elements id of the official about to sign
+     * @param int[] $signed the element ids that have signed this issue
+     * @return bool false also when the element is not in the chain
+     */
+    public static function predecessors_in(array $chain, int $elementid, array $signed): bool {
         $position = array_search($elementid, $chain, true);
         if ($position === false) {
             return false;
         }
 
-        $before = array_slice($chain, 0, $position);
-
-        return !array_diff($before, self::signed_elementids($issueid));
+        return !array_diff(array_slice($chain, 0, $position), $signed);
     }
 
     /**
