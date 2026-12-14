@@ -137,14 +137,14 @@ class element_test extends advanced_testcase {
     }
 
     /**
-     * Changing the NIK throws away the passphrase, which belonged to the old one.
+     * Changing the NIK throws away the verification, which belonged to the old one.
      */
-    public function test_changing_nik_invalidates_passphrase(): void {
+    public function test_changing_nik_invalidates_the_verification(): void {
         $this->resetAfterTest();
 
         $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
         $record = signer_store::ensure_row($element->get_id());
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
         $formdata = new stdClass();
         $formdata->nik = '3175000000000002';
@@ -154,19 +154,19 @@ class element_test extends advanced_testcase {
 
         $after = signer_store::get_by_element($element->get_id());
         $this->assertEquals(signer_store::STATUS_PENDING, $after->status);
-        $this->assertNull($after->passphrase);
+        $this->assertNull($after->timeverified);
         $this->assertTrue(signer_store::token_is_live($after));
     }
 
     /**
-     * Keeping the same NIK leaves a verified passphrase alone.
+     * Keeping the same NIK leaves a verified row alone.
      */
-    public function test_same_nik_keeps_passphrase(): void {
+    public function test_same_nik_keeps_the_verification(): void {
         $this->resetAfterTest();
 
         $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
         $record = signer_store::ensure_row($element->get_id());
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
         $formdata = new stdClass();
         $formdata->nik = '3175000000000001';
@@ -174,33 +174,21 @@ class element_test extends advanced_testcase {
         $formdata->height = 30;
         $element->save_unique_data($formdata);
 
-        $this->assertEquals('rahasia123', signer_store::get_passphrase($element->get_id()));
+        $this->assertEquals(signer_store::STATUS_VERIFIED,
+            signer_store::get_by_element($element->get_id())->status);
     }
 
     /**
-     * Issuing a certificate before the official has supplied a passphrase must fail loudly.
+     * The signer info carries through the passphrase its caller was given.
      */
-    public function test_get_signer_info_throws_when_not_verified(): void {
-        $this->resetAfterTest();
-
-        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
-        signer_store::ensure_row($element->get_id());
-
-        $this->expectException(\moodle_exception::class);
-        $element->get_signer_info($this->getDataGenerator()->create_user());
-    }
-
-    /**
-     * Once verified, the signer info carries the decrypted passphrase through.
-     */
-    public function test_get_signer_info_returns_decrypted_passphrase(): void {
+    public function test_get_signer_info_carries_the_supplied_passphrase(): void {
         $this->resetAfterTest();
 
         $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 30]);
         $record = signer_store::ensure_row($element->get_id());
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
-        $info = $element->get_signer_info($this->getDataGenerator()->create_user());
+        $info = $element->get_signer_info($this->getDataGenerator()->create_user(), 'rahasia123');
 
         $this->assertEquals('3175000000000001', $info['nik']);
         $this->assertEquals('rahasia123', $info['passphrase']);
@@ -227,9 +215,9 @@ class element_test extends advanced_testcase {
 
         $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
         $record = signer_store::ensure_row($element->get_id());
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
-        $info = $element->get_signer_info($this->getDataGenerator()->create_user());
+        $info = $element->get_signer_info($this->getDataGenerator()->create_user(), 'rahasia123');
 
         $this->assertArrayNotHasKey('linkqr', $info);
         $this->assertArrayNotHasKey('placement', $info);
@@ -244,9 +232,9 @@ class element_test extends advanced_testcase {
         $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 30],
             30, \mod_customcert\element_helper::CUSTOMCERT_REF_POINT_TOPCENTER, 179, 155);
         $record = signer_store::ensure_row($element->get_id());
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
-        $placement = $element->get_signer_info($this->getDataGenerator()->create_user())['placement'];
+        $placement = $element->get_signer_info($this->getDataGenerator()->create_user(), 'rahasia123')['placement'];
 
         // Centred on 179mm with a 30mm box puts the left edge at 164mm, which is 465pt,
         // rather than the 507pt the raw stored position would have given.
@@ -265,9 +253,9 @@ class element_test extends advanced_testcase {
         $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'visible', 'height' => 15],
             15, \mod_customcert\element_helper::CUSTOMCERT_REF_POINT_TOPLEFT, 0, 0);
         $record = signer_store::ensure_row($element->get_id());
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
-        $placement = $element->get_signer_info($this->getDataGenerator()->create_user())['placement'];
+        $placement = $element->get_signer_info($this->getDataGenerator()->create_user(), 'rahasia123')['placement'];
 
         $this->assertEquals(553, $placement['yAxis']);
         $this->assertEquals(595, $placement['height']);

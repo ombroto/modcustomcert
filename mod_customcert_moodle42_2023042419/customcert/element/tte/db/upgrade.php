@@ -55,21 +55,20 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
             $dbman->create_table($table);
         }
 
-        // Move any passphrase that is currently sitting in plain text inside the
-        // element's data column into the new table, and strip it from the JSON.
+        // Give every existing element a signer row, and strip any passphrase that is
+        // currently sitting in plain text inside the element's data column.
         $elements = $DB->get_records('customcert_elements', ['element' => 'tte']);
         foreach ($elements as $element) {
-            $record = \customcertelement_tte\signer_store::ensure_row($element->id);
+            \customcertelement_tte\signer_store::ensure_row($element->id);
 
             $data = json_decode((string) $element->data, true);
             if (!is_array($data)) {
                 continue;
             }
 
-            if (!empty($data['passphrase'])) {
-                \customcertelement_tte\signer_store::store_verified_passphrase($record->id, $data['passphrase']);
-            }
-
+            // The passphrase itself is not carried over - it is never stored any more.
+            // Stripping it from the JSON is still the point of this loop: data is copied
+            // verbatim by load_template.php, so a plaintext secret left here would spread.
             unset($data['passphrase']);
             $DB->set_field('customcert_elements', 'data', json_encode($data), ['id' => $element->id]);
         }
@@ -136,6 +135,22 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
         }
 
         upgrade_plugin_savepoint(true, 2026080730, 'customcertelement', 'tte');
+    }
+
+    if ($oldversion < 2026121540) {
+        // BSrE forbids storing the passphrase at all, so the column goes, and with it
+        // every row's stored secret. Rows whose status was 'expired' only ever meant
+        // "the stored passphrase aged out"; with nothing stored there is nothing to
+        // age, so they return to 'pending'.
+        $DB->set_field('customcert_tte_signer', 'status', 'pending', ['status' => 'expired']);
+
+        $table = new xmldb_table('customcert_tte_signer');
+        $field = new xmldb_field('passphrase');
+        if ($dbman->field_exists($table, $field)) {
+            $dbman->drop_field($table, $field);
+        }
+
+        upgrade_plugin_savepoint(true, 2026121540, 'customcertelement', 'tte');
     }
 
     return true;

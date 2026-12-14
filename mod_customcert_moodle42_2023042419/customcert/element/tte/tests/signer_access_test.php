@@ -86,10 +86,10 @@ class signer_access_test extends advanced_testcase {
     }
 
     /**
-     * A passphrase verified before accounts were required keeps working.
+     * A row verified before accounts were required stays verified.
      *
-     * This is the grandfathering rule: certificates already relying on such a row must
-     * not stop being signable, and nothing here asks for the account that row never had.
+     * This is the grandfathering rule: elements already relying on such a row must not
+     * stop being signable, and nothing here asks for the account that row never had.
      */
     public function test_a_legacy_verified_row_still_signs(): void {
         global $DB;
@@ -97,14 +97,13 @@ class signer_access_test extends advanced_testcase {
         $this->resetAfterTest();
 
         $record = signer_store::ensure_row(42);
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
         $DB->set_field(signer_store::TABLE, 'userid', null, ['id' => $record->id]);
 
         $after = signer_store::get_by_element(42);
 
         $this->assertFalse(signer_store::has_signer_user($after));
         $this->assertEquals(signer_store::STATUS_VERIFIED, $after->status);
-        $this->assertEquals('rahasia123', signer_store::get_passphrase(42));
     }
 
     /**

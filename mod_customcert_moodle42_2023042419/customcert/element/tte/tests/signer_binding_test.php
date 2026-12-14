@@ -198,7 +198,7 @@ class signer_binding_test extends advanced_testcase {
         $element->save_form_elements($this->form_data('pejabat@example.com'));
 
         $row = signer_store::get_by_element((int) $element->get_id());
-        signer_store::store_verified_passphrase($row->id, 'rahasia123');
+        signer_store::mark_verified($row->id);
 
         // Nothing is asked of the field any more.
         $errors = $element->validate_form_elements((array) $this->form_data(''), []);
@@ -224,7 +224,7 @@ class signer_binding_test extends advanced_testcase {
         $element = $this->build_element();
 
         $row = signer_store::ensure_row((int) $element->get_id());
-        signer_store::store_verified_passphrase($row->id, 'rahasia123');
+        signer_store::mark_verified($row->id);
         $DB->set_field(signer_store::TABLE, 'userid', null, ['id' => $row->id]);
 
         $element->save_form_elements($this->form_data('pejabat@example.com'));

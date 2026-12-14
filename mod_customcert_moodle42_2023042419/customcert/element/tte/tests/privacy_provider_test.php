@@ -94,7 +94,7 @@ class privacy_provider_test extends advanced_testcase {
     }
 
     /**
-     * Deleting a user's data releases the binding and the passphrase that went with it.
+     * Deleting a user's data releases the binding and the link that went with it.
      */
     public function test_deleting_a_user_releases_the_binding(): void {
         global $DB;
@@ -105,23 +105,23 @@ class privacy_provider_test extends advanced_testcase {
         $elementid = $this->build_element();
         $row = signer_store::ensure_row($elementid);
         signer_store::set_signer_user($elementid, (int) $user->id);
-        signer_store::store_verified_passphrase($row->id, 'rahasia123');
+        signer_store::mark_verified($row->id);
 
         provider::delete_data_for_user(new approved_contextlist(
             $user, 'customcertelement_tte', [context_system::instance()->id]));
 
         $after = $DB->get_record(signer_store::TABLE, ['id' => $row->id]);
         $this->assertNull($after->userid);
-        $this->assertNull($after->passphrase);
-        $this->assertEquals(signer_store::STATUS_EXPIRED, $after->status);
+        $this->assertNull($after->token);
+        $this->assertEquals(signer_store::STATUS_PENDING, $after->status);
     }
 
     /**
      * Clearing a whole context leaves rows that name nobody exactly as they were.
      *
      * Those rows hold no personal data - they are the ones carried over from before
-     * accounts were required - and wiping them would destroy a working passphrase
-     * that has nothing to do with anyone's deletion request.
+     * accounts were required - and wiping them would force a re-verification that has
+     * nothing to do with anyone's deletion request.
      */
     public function test_clearing_a_context_spares_rows_with_no_account(): void {
         global $DB;
@@ -130,15 +130,14 @@ class privacy_provider_test extends advanced_testcase {
 
         $elementid = $this->build_element();
         $row = signer_store::ensure_row($elementid);
-        signer_store::store_verified_passphrase($row->id, 'rahasia123');
+        signer_store::mark_verified($row->id);
         $DB->set_field(signer_store::TABLE, 'userid', null, ['id' => $row->id]);
 
         provider::delete_data_for_all_users_in_context(context_system::instance());
 
         $after = $DB->get_record(signer_store::TABLE, ['id' => $row->id]);
         $this->assertEquals(signer_store::STATUS_VERIFIED, $after->status);
-        $this->assertNotNull($after->passphrase);
-        $this->assertEquals('rahasia123', signer_store::get_passphrase($elementid));
+        $this->assertNotNull($after->timeverified);
     }
 
     /**
@@ -153,13 +152,13 @@ class privacy_provider_test extends advanced_testcase {
         $elementid = $this->build_element();
         $row = signer_store::ensure_row($elementid);
         signer_store::set_signer_user($elementid, (int) $user->id);
-        signer_store::store_verified_passphrase($row->id, 'rahasia123');
+        signer_store::mark_verified($row->id);
 
         provider::delete_data_for_all_users_in_context(context_system::instance());
 
         $after = $DB->get_record(signer_store::TABLE, ['id' => $row->id]);
         $this->assertNull($after->userid);
-        $this->assertNull($after->passphrase);
+        $this->assertNull($after->token);
     }
 
     /**

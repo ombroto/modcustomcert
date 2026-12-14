@@ -138,7 +138,7 @@ $done = false;
 if ($data = $mform->get_data()) {
     try {
         api_client::verify_passphrase($nik, $data->passphrase);
-        signer_store::store_verified_passphrase($record->id, $data->passphrase);
+        signer_store::mark_verified($record->id);
         $done = true;
     } catch (transport_exception $e) {
         // The service was unreachable - not the signer's fault, so this does not

@@ -315,8 +315,8 @@ class element extends \mod_customcert\element {
      * Builds the passphrase status panel shown on the element form.
      *
      * The link appears whenever a usable token exists, regardless of status -
-     * an already verified element still needs a link when the official has to
-     * supply a replacement passphrase.
+     * it is how the official reaches their signing queue, so a verified element
+     * needs it just as much as a pending one.
      *
      * @return string the html for the panel
      */
@@ -336,16 +336,6 @@ class element extends \mod_customcert\element {
                 $OUTPUT->pix_icon('i/checked', '') . ' ' .
                 get_string('passphraseverifiedon', 'customcertelement_tte', userdate($record->timeverified)),
                 'text-success font-weight-bold');
-
-            $expiry = signer_store::passphrase_expiry($record);
-            if ($expiry !== null) {
-                $out .= \html_writer::div(
-                    get_string('passphrasevaliduntil', 'customcertelement_tte', userdate($expiry)), 'text-muted');
-            }
-        } else if ($record->status === signer_store::STATUS_EXPIRED) {
-            $out .= \html_writer::div(
-                get_string('passphraseexpiredon', 'customcertelement_tte', userdate($record->timemodified)),
-                'text-danger font-weight-bold');
         } else {
             $out .= \html_writer::div(
                 get_string('passphrasenotverifiedyet', 'customcertelement_tte'), 'text-warning font-weight-bold');
@@ -389,15 +379,6 @@ class element extends \mod_customcert\element {
             get_string('passphraseregenerate', 'customcertelement_tte'),
             ['class' => 'btn btn-secondary btn-sm']);
 
-        // Only a live passphrase can be expired; the other states have nothing to revoke.
-        if ($record->status === signer_store::STATUS_VERIFIED) {
-            $buttons .= ' ' . \html_writer::link(
-                new \moodle_url('/mod/customcert/element/tte/expire.php',
-                    ['elementid' => $elementid, 'sesskey' => sesskey()]),
-                get_string('passphraseexpirenow', 'customcertelement_tte'),
-                ['class' => 'btn btn-outline-danger btn-sm']);
-        }
-
         $out .= \html_writer::div($buttons, 'mt-2');
 
         return \html_writer::div($out, 'border rounded p-3');
@@ -411,15 +392,16 @@ class element extends \mod_customcert\element {
      * @return string the json encoded array
      */
     public function save_unique_data($data) {
-        // The passphrase deliberately does not appear here. It belongs to the
-        // signing official and lives encrypted in customcert_tte_signer, out of
-        // reach of load_template.php which copies this column verbatim.
+        // The passphrase deliberately does not appear here, and is not stored anywhere
+        // else either. This column is copied verbatim by load_template.php, so a secret
+        // put here would spread to every template that loads this one.
         $existing = signer_store::get_by_element((int) $this->get_id());
         $olddata = json_decode((string) $this->get_data());
         $oldnik = $olddata->nik ?? null;
 
         if ($existing && $oldnik !== null && $oldnik !== $data->nik) {
-            // The stored passphrase belongs to the NIK that was there before.
+            // The verified status belongs to the official behind the NIK that was there
+            // before, so whoever signs for the new one has to prove their own passphrase.
             signer_store::invalidate((int) $this->get_id());
         }
 
@@ -629,19 +611,22 @@ class element extends \mod_customcert\element {
     }
 
     /**
-     * Returns the signer information stored for this element, to be sent to the TTE API.
+     * Returns the request body for signing this element, to be sent to the TTE API.
+     *
+     * The passphrase is an argument rather than something read from a store, because
+     * nothing stores it: it reaches here only from the request in which the signing
+     * official typed it, and it is gone the moment that request ends.
      *
      * @param \stdClass $user the user the certificate is being generated for
+     * @param string $passphrase the passphrase the signing official supplied this request
      * @return array
      */
-    public function get_signer_info(\stdClass $user): array {
+    public function get_signer_info(\stdClass $user, string $passphrase): array {
         $ttedata = json_decode($this->get_data());
 
         $info = [
             'nik' => $ttedata->nik ?? '',
-            // Throws if no verified passphrase exists, which stops the certificate
-            // from going to the TTE service with credentials that cannot work.
-            'passphrase' => signer_store::get_passphrase((int) $this->get_id()),
+            'passphrase' => $passphrase,
             'tampilan' => $ttedata->tampilan ?? 'invisible',
         ];
 

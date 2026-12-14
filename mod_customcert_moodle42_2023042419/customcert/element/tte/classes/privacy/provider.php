@@ -60,13 +60,10 @@ class provider implements
      * @return collection the same collection
      */
     public static function get_metadata(collection $collection): collection {
-        // The passphrase is declared even though it is never exported. It is supplied
-        // by the signing official and this provider deletes it along with their
-        // binding, so leaving it off the list would describe the plugin as holding
-        // less than it does.
+        // No passphrase is declared because none is held: BSrE forbids storing it, so
+        // the only trace of one is the status saying that a passphrase was once accepted.
         $collection->add_database_table(signer_store::TABLE, [
             'userid' => 'privacy:metadata:signer:userid',
-            'passphrase' => 'privacy:metadata:signer:passphrase',
             'status' => 'privacy:metadata:signer:status',
             'attempts' => 'privacy:metadata:signer:attempts',
             'lastfailure' => 'privacy:metadata:signer:lastfailure',
@@ -240,7 +237,7 @@ class provider implements
     }
 
     /**
-     * Clears the account and the passphrase from the given signer rows.
+     * Releases the account from the given signer rows.
      *
      * @param array $rowids ids in the signer table
      */
@@ -253,13 +250,13 @@ class provider implements
 
         list($insql, $params) = $DB->get_in_or_equal($rowids, SQL_PARAMS_NAMED);
 
-        // The passphrase goes with the account. It was supplied by that person, through
-        // a link that was theirs alone, and leaving it behind would leave a working
-        // signing credential attached to a user who asked to be forgotten.
+        // The token goes with the account. It was issued to that person alone, and the
+        // row returns to pending: the verified status says a named official proved a
+        // passphrase, which is no longer true of a row that names nobody.
         $DB->execute("UPDATE {" . signer_store::TABLE . "}
-                         SET userid = NULL, passphrase = NULL, token = NULL, tokenexpiry = NULL,
+                         SET userid = NULL, token = NULL, tokenexpiry = NULL,
                              status = :status, timemodified = :now
                        WHERE id $insql",
-            $params + ['status' => signer_store::STATUS_EXPIRED, 'now' => time()]);
+            $params + ['status' => signer_store::STATUS_PENDING, 'now' => time()]);
     }
 }

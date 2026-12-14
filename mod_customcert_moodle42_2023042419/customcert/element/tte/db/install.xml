@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/customcert/element/tte/db" VERSION="20261214" COMMENT="XMLDB file for the TTE customcert element">
+<XMLDB PATH="mod/customcert/element/tte/db" VERSION="20261215" COMMENT="XMLDB file for the TTE customcert element">
   <TABLES>
-    <TABLE NAME="customcert_tte_signer" COMMENT="Stores the verified signing passphrase for each TTE element">
+    <TABLE NAME="customcert_tte_signer" COMMENT="Tracks each TTE element's signing official, their verification state and their signing link">
       <FIELDS>
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
         <FIELD NAME="elementid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="The Moodle account allowed to open this element's passphrase link; null on rows created before signer login was required"/>
-        <FIELD NAME="passphrase" TYPE="text" NOTNULL="false" SEQUENCE="false" COMMENT="Encrypted with core encryption, null until verified"/>
         <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="pending" SEQUENCE="false"/>
         <FIELD NAME="token" TYPE="char" LENGTH="64" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="tokenexpiry" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>

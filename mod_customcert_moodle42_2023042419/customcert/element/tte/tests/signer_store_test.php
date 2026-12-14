@@ -35,7 +35,7 @@ use advanced_testcase;
 class signer_store_test extends advanced_testcase {
 
     /**
-     * A new row starts pending, with a live token and no passphrase.
+     * A new row starts pending, with a live token.
      */
     public function test_ensure_row_starts_pending(): void {
         $this->resetAfterTest();
@@ -43,7 +43,6 @@ class signer_store_test extends advanced_testcase {
         $record = signer_store::ensure_row(42);
 
         $this->assertEquals(signer_store::STATUS_PENDING, $record->status);
-        $this->assertNull($record->passphrase);
         $this->assertEquals(64, strlen($record->token));
         $this->assertTrue(signer_store::token_is_live($record));
     }
@@ -62,20 +61,20 @@ class signer_store_test extends advanced_testcase {
     }
 
     /**
-     * Storing a verified passphrase encrypts it and kills the token.
+     * Verifying records the moment and keeps the link the official came in by.
      */
-    public function test_store_verified_passphrase_encrypts_and_kills_token(): void {
+    public function test_mark_verified_records_the_time_and_spares_the_token(): void {
         global $DB;
         $this->resetAfterTest();
 
         $record = signer_store::ensure_row(42);
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
         $stored = $DB->get_record(signer_store::TABLE, ['id' => $record->id]);
         $this->assertEquals(signer_store::STATUS_VERIFIED, $stored->status);
-        $this->assertNull($stored->token);
-        $this->assertNotEquals('rahasia123', $stored->passphrase);
-        $this->assertEquals('rahasia123', signer_store::get_passphrase(42));
+        $this->assertNotEmpty($stored->timeverified);
+        $this->assertEquals($record->token, $stored->token);
+        $this->assertEquals($record->tokenexpiry, $stored->tokenexpiry);
     }
 
     /**
@@ -107,46 +106,36 @@ class signer_store_test extends advanced_testcase {
     }
 
     /**
-     * Asking for a passphrase that was never verified throws rather than returning empty.
+     * Invalidating forgets the verification and issues a fresh token.
      */
-    public function test_get_passphrase_throws_when_pending(): void {
-        $this->resetAfterTest();
-
-        signer_store::ensure_row(42);
-
-        $this->expectException(\moodle_exception::class);
-        signer_store::get_passphrase(42);
-    }
-
-    /**
-     * Invalidating drops the passphrase and issues a fresh token.
-     */
-    public function test_invalidate_clears_passphrase(): void {
+    public function test_invalidate_returns_the_row_to_pending(): void {
         $this->resetAfterTest();
 
         $record = signer_store::ensure_row(42);
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
+        $oldtoken = signer_store::get_by_element(42)->token;
         signer_store::invalidate(42);
 
         $after = signer_store::get_by_element(42);
         $this->assertEquals(signer_store::STATUS_PENDING, $after->status);
-        $this->assertNull($after->passphrase);
+        $this->assertNull($after->timeverified);
+        $this->assertNotEquals($oldtoken, $after->token);
         $this->assertTrue(signer_store::token_is_live($after));
     }
 
     /**
-     * Regenerating issues a new token but keeps a passphrase that already works.
+     * Regenerating issues a new token but leaves a verified row verified.
      */
-    public function test_regenerate_token_keeps_verified_passphrase(): void {
+    public function test_regenerate_token_keeps_the_verified_status(): void {
         $this->resetAfterTest();
 
         $record = signer_store::ensure_row(42);
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
         $after = signer_store::regenerate_token(42);
 
         $this->assertEquals(signer_store::STATUS_VERIFIED, $after->status);
         $this->assertTrue(signer_store::token_is_live($after));
-        $this->assertEquals('rahasia123', signer_store::get_passphrase(42));
+        $this->assertNotEquals($record->token, $after->token);
     }
 
     /**
@@ -160,76 +149,6 @@ class signer_store_test extends advanced_testcase {
 
         $this->assertNull(signer_store::get_by_element(42));
     }
-
-    /**
-     * With no validity configured a verified passphrase never expires.
-     */
-    public function test_passphrase_without_validity_never_expires(): void {
-        $this->resetAfterTest();
-
-        set_config('passphrasevaliditydays', 0, 'customcertelement_tte');
-
-        $record = signer_store::ensure_row(42);
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
-
-        $record = signer_store::get_by_element(42);
-
-        $this->assertNull(signer_store::passphrase_expiry($record));
-        $this->assertFalse(signer_store::has_expired($record));
-        $this->assertEquals('rahasia123', signer_store::get_passphrase(42));
-    }
-
-    /**
-     * A passphrase older than the configured validity is expired on the way out.
-     */
-    public function test_passphrase_past_its_validity_is_expired_when_read(): void {
-        global $DB;
-
-        $this->resetAfterTest();
-
-        set_config('passphrasevaliditydays', 30, 'customcertelement_tte');
-
-        $record = signer_store::ensure_row(42);
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
-
-        // Verified 31 days ago, so a 30 day validity has run out.
-        $record = signer_store::get_by_element(42);
-        $record->timeverified = time() - (31 * DAYSECS);
-        $DB->update_record(signer_store::TABLE, $record);
-
-        $this->assertTrue(signer_store::has_expired(signer_store::get_by_element(42)));
-
-        try {
-            signer_store::get_passphrase(42);
-            $this->fail('Reading an expired passphrase should throw');
-        } catch (\moodle_exception $e) {
-            $this->assertStringContainsString('validity', $e->getMessage());
-        }
-
-        // Reading it is also what retires it, so the stale secret is gone afterwards.
-        $after = signer_store::get_by_element(42);
-        $this->assertEquals(signer_store::STATUS_EXPIRED, $after->status);
-        $this->assertNull($after->passphrase);
-    }
-
-    /**
-     * Expiring by hand drops the passphrase without handing out a new link.
-     */
-    public function test_expire_clears_passphrase_and_leaves_the_token_alone(): void {
-        $this->resetAfterTest();
-
-        $record = signer_store::ensure_row(42);
-        $token = $record->token;
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
-
-        signer_store::expire(42);
-
-        $after = signer_store::get_by_element(42);
-        $this->assertEquals(signer_store::STATUS_EXPIRED, $after->status);
-        $this->assertNull($after->passphrase);
-        $this->assertEquals($token, $after->token);
-    }
-
 
     /**
      * The remaining tries count down as attempts are spent.
@@ -277,13 +196,13 @@ class signer_store_test extends advanced_testcase {
     /**
      * Succeeding clears the earlier refusal, so a stale reason cannot mislead.
      */
-    public function test_a_verified_passphrase_clears_the_last_refusal(): void {
+    public function test_verifying_clears_the_last_refusal(): void {
         $this->resetAfterTest();
 
         $record = signer_store::ensure_row(42);
         signer_store::record_failed_attempt($record->id, 'signfailed');
 
-        signer_store::store_verified_passphrase($record->id, 'rahasia123');
+        signer_store::mark_verified($record->id);
 
         $after = signer_store::get_by_element(42);
         $this->assertNull($after->lastfailure);

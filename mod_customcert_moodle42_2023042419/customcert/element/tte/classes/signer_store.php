@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Storage for TTE signing passphrases.
+ * Record of who signs each TTE element, and of their link into the signing queue.
  *
  * @package    customcertelement_tte
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -24,12 +24,12 @@
 namespace customcertelement_tte;
 
 /**
- * Storage for TTE signing passphrases.
+ * Record of who signs each TTE element, and of their link into the signing queue.
  *
- * The passphrase belongs to the signing official, not to the person designing
- * the certificate, so it is kept out of customcert_elements.data - that column
- * is copied verbatim by load_template.php and would leak the passphrase into
- * every template that loads this one.
+ * The passphrase itself is never here, and never anywhere else: BSrE forbids any
+ * mechanism for storing it in the application, the database or the session. This
+ * table only remembers which account may sign, whether that account has ever had a
+ * passphrase accepted, and the token that lets them reach their signing queue.
  *
  * @package    customcertelement_tte
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -44,9 +44,6 @@ class signer_store {
 
     /** @var string a passphrase has been accepted by the TTE service. */
     const STATUS_VERIFIED = 'verified';
-
-    /** @var string a passphrase was accepted once but has outlived its validity. */
-    const STATUS_EXPIRED = 'expired';
 
     /** @var int failed passphrase attempts allowed before the token dies. */
     const MAX_ATTEMPTS = 5;
@@ -104,7 +101,6 @@ class signer_store {
         $record = new \stdClass();
         $record->elementid = $elementid;
         $record->userid = null;
-        $record->passphrase = null;
         $record->status = self::STATUS_PENDING;
         $record->token = self::generate_token();
         $record->tokenexpiry = $now + self::get_token_lifetime();
@@ -120,8 +116,8 @@ class signer_store {
     /**
      * Issues a new token for an element, killing the previous one.
      *
-     * Any already verified passphrase is left in place so certificates keep
-     * working until the signer actually supplies a replacement.
+     * A verified status is left in place: the official has already proved their
+     * passphrase once, and a new link does not undo that.
      *
      * @param int $elementid the customcert_elements id
      * @return \stdClass the updated row
@@ -178,10 +174,10 @@ class signer_store {
     /**
      * Whether a signer row names the account that may open its link.
      *
-     * A row made before signer login was required names nobody. Such a row is still
-     * honoured everywhere a passphrase that was already verified is read, so the
-     * certificates relying on it keep working - but nobody can open its link until an
-     * operator says whose it is, because "no account" must never mean "any account".
+     * A row made before signer login was required names nobody. Such a row still
+     * counts as verified everywhere that status is read, so the elements relying on it
+     * keep working - but nobody can open its link until an operator says whose it is,
+     * because "no account" must never mean "any account".
      *
      * @param \stdClass $record a row from this table
      * @return bool
@@ -246,20 +242,21 @@ class signer_store {
     }
 
     /**
-     * Stores a passphrase the TTE service has accepted, and kills the token.
+     * Records that the TTE service has accepted this official's passphrase.
+     *
+     * The passphrase itself is not an argument and is not written anywhere: all that
+     * is kept is the fact that one was accepted. The token deliberately survives,
+     * because the link is now how the official reaches their signing queue - killing
+     * it here would lock them out the moment they first proved who they were.
      *
      * @param int $rowid the id of the row in this table
-     * @param string $passphrase the plain passphrase, encrypted before storing
      */
-    public static function store_verified_passphrase(int $rowid, string $passphrase): void {
+    public static function mark_verified(int $rowid): void {
         global $DB;
 
         $now = time();
         $record = $DB->get_record(self::TABLE, ['id' => $rowid], '*', MUST_EXIST);
-        $record->passphrase = \core\encryption::encrypt($passphrase);
         $record->status = self::STATUS_VERIFIED;
-        $record->token = null;
-        $record->tokenexpiry = null;
         $record->attempts = 0;
         $record->lastfailure = null;
         $record->timeverified = $now;
@@ -268,101 +265,10 @@ class signer_store {
     }
 
     /**
-     * Returns the decrypted passphrase for an element.
+     * Forgets that a passphrase was ever verified and starts over with a fresh token.
      *
-     * @param int $elementid the customcert_elements id
-     * @return string
-     * @throws \moodle_exception if no verified passphrase exists or it cannot be decrypted
-     */
-    public static function get_passphrase(int $elementid): string {
-        $record = self::get_by_element($elementid);
-
-        if (!$record || $record->status !== self::STATUS_VERIFIED || empty($record->passphrase)) {
-            throw new \moodle_exception('passphrasenotverified', 'customcertelement_tte');
-        }
-
-        // Checked here rather than on a schedule, so a passphrase that has outlived its
-        // validity can never reach the signing service however the certificate is issued.
-        if (self::has_expired($record)) {
-            self::expire($elementid);
-            throw new \moodle_exception('passphraseexpired', 'customcertelement_tte');
-        }
-
-        try {
-            return \core\encryption::decrypt($record->passphrase);
-        } catch (\moodle_exception $e) {
-            throw new \moodle_exception('passphraseunreadable', 'customcertelement_tte');
-        }
-    }
-
-
-    /**
-     * Returns the moment a verified passphrase stops being usable.
-     *
-     * @param \stdClass $record the signer row
-     * @return int|null the expiry timestamp, or null when it never expires
-     */
-    public static function passphrase_expiry(\stdClass $record): ?int {
-        $lifetime = self::get_passphrase_lifetime();
-
-        if ($lifetime <= 0 || empty($record->timeverified)) {
-            return null;
-        }
-
-        return (int) $record->timeverified + $lifetime;
-    }
-
-    /**
-     * Whether a verified passphrase has outlived its validity.
-     *
-     * @param \stdClass $record the signer row
-     * @return bool
-     */
-    public static function has_expired(\stdClass $record): bool {
-        $expiry = self::passphrase_expiry($record);
-
-        return $expiry !== null && $expiry <= time();
-    }
-
-    /**
-     * Throws away the stored passphrase and marks the row expired.
-     *
-     * No fresh token is issued here. Expiry is not the same event as deciding to ask
-     * the official for a new passphrase, and a link nobody asked for is a link that
-     * sits unused until it expires too.
-     *
-     * @param int $elementid the customcert_elements id
-     */
-    public static function expire(int $elementid): void {
-        global $DB;
-
-        $record = self::get_by_element($elementid);
-
-        if (!$record || $record->status === self::STATUS_EXPIRED) {
-            return;
-        }
-
-        $record->passphrase = null;
-        $record->status = self::STATUS_EXPIRED;
-        $record->timemodified = time();
-        $DB->update_record(self::TABLE, $record);
-    }
-
-    /**
-     * How long a verified passphrase stays usable, in seconds.
-     *
-     * @return int the lifetime in seconds, or 0 when passphrases never expire
-     */
-    protected static function get_passphrase_lifetime(): int {
-        $days = (int) get_config('customcertelement_tte', 'passphrasevaliditydays');
-
-        return $days > 0 ? $days * DAYSECS : 0;
-    }
-
-    /**
-     * Drops the stored passphrase and starts over with a fresh token.
-     *
-     * Used when the NIK changes: the stored passphrase belongs to the old NIK.
+     * Used when the NIK changes: the official who verified belongs to the old NIK, so
+     * whoever signs for the new one has to prove their own passphrase.
      *
      * @param int $elementid the customcert_elements id
      */
@@ -370,7 +276,6 @@ class signer_store {
         global $DB;
 
         $record = self::ensure_row($elementid);
-        $record->passphrase = null;
         $record->status = self::STATUS_PENDING;
         $record->token = self::generate_token();
         $record->tokenexpiry = time() + self::get_token_lifetime();
