@@ -268,9 +268,17 @@ class template {
      * @param bool $preview true if it is a preview, false otherwise
      * @param int|null $userid the id of the user whose certificate we want to view
      * @param bool $return Do we want to return the contents of the PDF?
+     * @param bool $forsigning true to return the raw rendered document for the signing
+     *        service, skipping both the stored signed file and the PREVIEW watermark.
+     *        Only \customcertelement_tte\signing_session may pass this: it is the one
+     *        path that is allowed to see an unfinished certificate unmarked, because
+     *        what it renders is about to become the legally signed document and a
+     *        watermark stamped on it now would be signed into it forever. $preview stays
+     *        false so the TTE elements render for real instead of their placeholder.
      * @return string|void Can return the PDF in string format if specified.
      */
-    public function generate_pdf(bool $preview = false, ?int $userid = null, bool $return = false) {
+    public function generate_pdf(bool $preview = false, ?int $userid = null, bool $return = false,
+            bool $forsigning = false) {
         global $CFG, $DB, $USER;
 
         if (empty($userid)) {
@@ -379,8 +387,9 @@ class template {
             // A TTE element makes the certificate legally signed, and only the official's
             // signing session can do that. Everyone else gets the stored signed file or a
             // watermarked preview. Skip this while previewing the template: the TTE element
-            // already draws a placeholder for that case.
-            if ($ttesigners && !$preview) {
+            // already draws a placeholder for that case, and skip it for the signing
+            // session, which needs the document as rendered so the service can sign it.
+            if ($ttesigners && !$preview && !$forsigning) {
                 $content = $this->get_certificate_document($pdf, $user, $customcert);
 
                 if ($return) {
