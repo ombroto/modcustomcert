@@ -71,6 +71,13 @@ class signing_request {
             ['id' => $elementid], MUST_EXIST));
         $nik = (string) ($elementdata->nik ?? '');
 
+        // Every row an acceptance would mark verified, worked out before the service is
+        // asked, because a refusal has to be charged to exactly the same set. The row
+        // the browser named is in it whether or not the queue lists its element, so a
+        // refusal always costs at least the attempt it used to cost.
+        $rowids = array_values(array_unique(array_merge([(int) $signer->id],
+            self::rows_for_nik($userid, $nik))));
+
         try {
             static::check_with_service($nik, $passphrase);
         } catch (transport_exception $e) {
@@ -83,16 +90,12 @@ class signing_request {
             // setting only an administrator can fix.
             return self::refused($e->errorcode, $e->getMessage());
         } catch (passphrase_rejected_exception $e) {
-            signer_store::record_failed_attempt((int) $signer->id, $e->get_underlying_code());
-            $left = signer_store::attempts_left((int) $signer->id);
+            $left = self::spend_attempt($rowids, $e->get_underlying_code());
 
             return self::refused($e->errorcode, $e->getMessage() . ' ' .
                 get_string('passphraseattemptsleft', 'customcertelement_tte', $left), $left);
         } catch (\moodle_exception $e) {
-            signer_store::record_failed_attempt((int) $signer->id);
-
-            return self::refused($e->errorcode, $e->getMessage(),
-                signer_store::attempts_left((int) $signer->id));
+            return self::refused($e->errorcode, $e->getMessage(), self::spend_attempt($rowids));
         }
 
         // All this records is that a passphrase was accepted - the passphrase itself is
@@ -100,7 +103,7 @@ class signing_request {
         // NIK is the same registered certificate, so the service's answer is about all of
         // them; leaving the others pending would refuse them one by one in the loop for
         // something that has just been proved.
-        foreach (self::rows_for_nik($userid, $nik) as $rowid) {
+        foreach ($rowids as $rowid) {
             signer_store::mark_verified($rowid);
         }
 
@@ -140,6 +143,32 @@ class signing_request {
             'attemptsleft' => $attemptsleft,
             'message' => $message,
         ];
+    }
+
+    /**
+     * Charges one refused passphrase to every row it was a passphrase for.
+     *
+     * The budget defends one registered certificate against guessing, and a NIK is what
+     * names that certificate - not an element. Spending the attempt on the one row the
+     * browser happened to name left an official holding several elements with several
+     * budgets and only ever one of them spent: five guesses per element, and a fresh
+     * five by naming the next element. It also made the two halves disagree, because an
+     * acceptance has always been recorded against every row sharing the NIK. The same
+     * set, either way.
+     *
+     * @param int[] $rowids the signer rows this passphrase was for
+     * @param string $reason the error code, never the service's own words
+     * @return int the smallest budget left among them, which is the one that runs out first
+     */
+    protected static function spend_attempt(array $rowids, string $reason = ''): int {
+        $left = signer_store::MAX_ATTEMPTS;
+
+        foreach ($rowids as $rowid) {
+            signer_store::record_failed_attempt((int) $rowid, $reason);
+            $left = min($left, signer_store::attempts_left((int) $rowid));
+        }
+
+        return $left;
     }
 
     /**
