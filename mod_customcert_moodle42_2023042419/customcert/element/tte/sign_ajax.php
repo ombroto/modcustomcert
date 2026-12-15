@@ -50,7 +50,23 @@ if (!isset($_SERVER['REQUEST_METHOD']) || strtoupper($_SERVER['REQUEST_METHOD'])
     throw new moodle_exception('signingpostrequired', 'customcertelement_tte');
 }
 
+// Released the moment the session has nothing left to say. Everything above needs it -
+// require_login() reads it and require_sesskey() checks a key that lives in it - and
+// nothing below writes to it: the verify and sign paths read the database, take a core
+// lock, call the service and queue a task, and the only session-backed thing they touch
+// is $USER, which stays readable after this. Without it one signing request holds the
+// PHP session lock for the whole round trip to the service, which is up to the signing
+// timeout (60 seconds by default). A three hundred certificate run would then freeze
+// every other Moodle tab the official has open for hours - and the obvious way out of a
+// frozen tab is to close it, which is the one thing the signing page tells them not to
+// do.
+//
+// write_close() stops the session being written, not read, so a later edit that meant to
+// keep something in $SESSION would lose it silently. Nothing on this path may keep
+// anything there anyway: this request carries a passphrase, and $SESSION is one of the
+// places BSrE forbids it to rest.
 require_sesskey();
+\core\session\manager::write_close();
 
 // The same rule the page applies, through the same method: the passphrase is in the
 // body of this request, and plain HTTP hands it to anyone on the way.

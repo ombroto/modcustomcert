@@ -300,4 +300,37 @@ final class sign_ajax_test extends advanced_testcase {
         $this->assertSame([], answering_signing_request::$calls);
         $this->assertSame($before, signer_store::attempts_left($fixture->signerrowid));
     }
+
+    /**
+     * The session lock is released before the request goes anywhere near the service.
+     *
+     * A signing request that holds it for the length of the round trip - up to the
+     * signing timeout, 60 seconds by default - freezes every other Moodle tab the
+     * official has open, and a three hundred certificate run does that for hours. The
+     * official's way out of a frozen tab is to close it, which is the one thing the
+     * signing page tells them not to do.
+     *
+     * Asserted on the order of the statements rather than on the behaviour, because the
+     * endpoint is a script: there is no seam to call and no return value that says when
+     * the lock went. What matters is that write_close() stands after require_sesskey(),
+     * which reads the key out of the session, and before either of the two calls that can
+     * reach the service.
+     */
+    public function test_the_session_lock_is_released_before_the_service_is_called(): void {
+        $source = file_get_contents(__DIR__ . '/../sign_ajax.php');
+
+        $close = strpos($source, '\\core\\session\\manager::write_close();');
+        $sesskey = strpos($source, 'require_sesskey();');
+        $sign = strpos($source, 'signing_session::sign_one(');
+        $verify = strpos($source, 'signing_request::verify(');
+
+        $this->assertNotFalse($close, 'sign_ajax.php must release the session lock');
+        $this->assertNotFalse($sesskey);
+        $this->assertNotFalse($sign);
+        $this->assertNotFalse($verify);
+
+        $this->assertGreaterThan($sesskey, $close, 'the sesskey is read out of the session');
+        $this->assertLessThan($sign, $close, 'the lock must not be held across a signature');
+        $this->assertLessThan($verify, $close, 'nor across a verification');
+    }
 }
