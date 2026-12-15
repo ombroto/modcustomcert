@@ -129,13 +129,15 @@ class email_certificate_task extends \core\task\adhoc_task {
         // emailed = 1 is never revisited by this change: nothing here ever clears the flag,
         // and the senders below are simply skipped.
         //
-        // Why both questions: is_complete() counts signature rows, and certificates issued
-        // before that table existed have none. The code this replaced kept a stored file
-        // only when the whole chain had succeeded, so such a file is fully signed by
-        // construction - without is_legacy_complete() every certificate from before the
-        // upgrade would look unsigned and its mail would be held for a signature that can
-        // never arrive. The same pair \mod_customcert\template serves the learner on, so
-        // the two can never disagree about whether a document is valid.
+        // The question is asked of signing_progress::completed_document(), which is the one
+        // place the rule lives, and it is asked about THIS issue - the one this task was
+        // queued for - which is also the issue generate_pdf() is told to render below. Both
+        // halves matter. A learner can hold two issues for one activity: there is no unique
+        // index on (userid, customcertid) and the issuing task itself calls duplicates a
+        // race condition. Validating the finished issue and then attaching whatever the
+        // renderer picked on its own would mail the PREVIEW copy of the other one. And a
+        // row set that counts as complete with the stored file gone is not a document: it
+        // would be re-rendered unsigned, which is the same PREVIEW by another route.
         //
         // class_exists() because mod_customcert ships without this subplugin nearly
         // everywhere. On a site that does not have it there is no TTE element, nothing to
@@ -143,13 +145,16 @@ class email_certificate_task extends \core\task\adhoc_task {
         // task behaves exactly as it did before.
         if (class_exists('\customcertelement_tte\signing_progress')
                 && $template->has_tte_element()
-                && !\customcertelement_tte\signing_progress::is_complete((int) $customcert->templateid, (int) $issueid)
-                && !\customcertelement_tte\signing_progress::is_legacy_complete($context, (int) $issueid)) {
+                && !\customcertelement_tte\signing_progress::completed_document($context,
+                    (int) $customcert->templateid, (int) $issueid)) {
             return;
         }
 
         try {
-            $filecontents = $template->generate_pdf(false, $user->id, true);
+            // The issue this task was queued for, not whichever one the renderer would
+            // pick for itself: the hold above answered for this issue, and the two must be
+            // the same document or the hold means nothing.
+            $filecontents = $template->generate_pdf(false, $user->id, true, false, (int) $issueid);
         } catch (\moodle_exception $e) {
             debugging('Skipping certificate email for issue ' . $issueid . ': ' . $e->getMessage());
             return;

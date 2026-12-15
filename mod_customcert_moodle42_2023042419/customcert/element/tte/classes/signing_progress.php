@@ -164,6 +164,42 @@ class signing_progress {
     }
 
     /**
+     * Returns the finished certificate for an issue, or null when there is not one yet.
+     *
+     * The one place the rule lives, and every reader of it calls this: the learner's
+     * download, through \mod_customcert\template::get_certificate_document(), and the
+     * certificate email, through \mod_customcert\task\email_certificate_task. Written
+     * twice it would drift, and the two readers disagreeing is exactly the bug that matters
+     * - one of them would hand out a PREVIEW as the legal document, or hold a valid one
+     * forever.
+     *
+     * Both halves are needed. The stored file alone proves nothing: it may hold only the
+     * first official's signature, which is why the file's existence is no longer the mark
+     * of a valid certificate. The rows alone prove nothing either: a certificate issued
+     * before the signature table has none, and the code this replaced stored a document
+     * only when the whole chain had succeeded, so a stored file with no rows is finished by
+     * construction. A row set that is complete with the file gone yields null, and the
+     * certificate waits visibly rather than being mailed as a PREVIEW.
+     *
+     * @param \context $context the certificate activity context
+     * @param int $templateid the customcert_templates id
+     * @param int $issueid the customcert_issues id
+     * @return \stored_file|null the finished document, or null
+     */
+    public static function completed_document(\context $context, int $templateid, int $issueid): ?\stored_file {
+        $stored = signed_store::get($context, $issueid);
+        if (!$stored) {
+            return null;
+        }
+
+        if (self::is_complete($templateid, $issueid) || self::is_legacy_complete($context, $issueid)) {
+            return $stored;
+        }
+
+        return null;
+    }
+
+    /**
      * Tells whether a certificate was fully signed before signatures were logged.
      *
      * The participant-driven code this replaced kept a signed file only when every

@@ -260,7 +260,13 @@ class signing_session {
 
         $task = new \mod_customcert\task\email_certificate_task();
         $task->set_custom_data(['issueid' => $issueid, 'customcertid' => $customcertid]);
-        \core\task\manager::queue_adhoc_task($task);
+
+        // The second argument skips an identical task that is already queued. Without it
+        // one certificate can be mailed twice: a template given another TTE element after
+        // the chain closed but before cron drains the queue reopens the chain, and the next
+        // official closes it again while emailed is still 0 - two rows in task_adhoc, two
+        // messages to the learner, to every teacher and to every emailothers address.
+        \core\task\manager::queue_adhoc_task($task, true);
     }
 
     /**

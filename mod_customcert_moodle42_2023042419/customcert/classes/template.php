@@ -275,11 +275,14 @@ class template {
      *        what it renders is about to become the legally signed document and a
      *        watermark stamped on it now would be signed into it forever. $preview stays
      *        false so the TTE elements render for real instead of their placeholder.
+     * @param int|null $issueid the issue being rendered, when the caller already knows
+     *        which one it is. Left out, the learner's newest issue is the one answered for,
+     *        which is what the learner's own download has always done.
      *        Refused unless $return is true: these bytes may never be streamed out.
      * @return string|void Can return the PDF in string format if specified.
      */
     public function generate_pdf(bool $preview = false, ?int $userid = null, bool $return = false,
-            bool $forsigning = false) {
+            bool $forsigning = false, ?int $issueid = null) {
         global $CFG, $DB, $USER;
 
         // $forsigning is a bypass of the watermark guard, so it may only ever feed a
@@ -399,7 +402,7 @@ class template {
             // already draws a placeholder for that case, and skip it for the signing
             // session, which needs the document as rendered so the service can sign it.
             if ($ttesigners && !$preview && !$forsigning) {
-                $content = $this->get_certificate_document($pdf, $user, $customcert);
+                $content = $this->get_certificate_document($pdf, $user, $customcert, $issueid);
 
                 if ($return) {
                     return $content;
@@ -498,32 +501,46 @@ class template {
      * already stored. Everything short of a fully signed document gets the PREVIEW marks
      * instead, so nobody mistakes an unsigned page for the legal one.
      *
+     * A caller that already knows which issue it is rendering says so, and then that issue
+     * is the one answered for. Without it the learner's newest issue is used, which is all
+     * the learner's own download has to go on. The difference is not academic:
+     * customcert_issues has no unique index on (userid, customcertid) and the issuing task
+     * calls duplicates a race condition, so a learner can hold a finished issue and a newer
+     * unsigned one at the same time. A caller that validated one issue and then rendered
+     * the other would attach the PREVIEW copy to a certificate it had just declared valid.
+     *
      * @param \pdf $pdf the rendered, unsigned certificate
      * @param \stdClass $user the user the certificate belongs to
      * @param \stdClass|false $customcert the certificate activity, false when there is none
+     * @param int|null $issueid the issue being rendered, when the caller knows which it is
      * @return string the PDF bytes
      */
-    protected function get_certificate_document(\pdf $pdf, \stdClass $user, $customcert): string {
+    protected function get_certificate_document(\pdf $pdf, \stdClass $user, $customcert,
+            ?int $issueid = null): string {
         global $DB;
 
         $context = $this->get_context();
         $issue = false;
 
-        if ($customcert) {
+        if ($customcert && $issueid !== null) {
+            // Matched on the learner and the activity as well as the id, so a caller that
+            // names an issue belonging to someone else gets the watermark rather than
+            // another learner's signed certificate.
+            $issue = $DB->get_record('customcert_issues',
+                ['id' => $issueid, 'customcertid' => $customcert->id, 'userid' => $user->id]);
+        } else if ($customcert) {
             $issues = $DB->get_records('customcert_issues',
                 ['customcertid' => $customcert->id, 'userid' => $user->id], 'id DESC', '*', 0, 1);
             $issue = $issues ? reset($issues) : false;
         }
 
         if ($issue) {
-            $issueid = (int) $issue->id;
-            $stored = \customcertelement_tte\signed_store::get($context, $issueid);
+            // The one rule, read from the one place that holds it, so this reader and the
+            // email task cannot disagree about whether a document is valid.
+            $stored = \customcertelement_tte\signing_progress::completed_document(
+                $context, (int) $this->id, (int) $issue->id);
 
-            // A stored file is not proof of a finished chain: it may hold only the first
-            // signatures. Certificates from before the signature table have no rows to
-            // count, but the old code stored only a fully signed file, so they qualify too.
-            if ($stored && (\customcertelement_tte\signing_progress::is_complete($this->id, $issueid)
-                    || \customcertelement_tte\signing_progress::is_legacy_complete($context, $issueid))) {
+            if ($stored) {
                 return $stored->get_content();
             }
         }

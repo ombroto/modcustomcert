@@ -398,6 +398,82 @@ final class email_hold_test extends advanced_testcase {
     }
 
     /**
+     * A second, newer issue for the same learner must never be mailed as the signed one.
+     *
+     * customcert_issues has no unique index on (userid, customcertid), and
+     * issue_certificates_task's own comment calls a second issue a race condition. The
+     * sender validates the issue it was queued for, so the document it attaches has to be
+     * that issue's too - otherwise a learner holding a finished issue and a newer unsigned
+     * one is mailed the PREVIEW copy of a certificate the sender has just called valid.
+     */
+    public function test_a_duplicate_newer_issue_is_never_mailed_as_the_signed_one(): void {
+        global $DB;
+
+        $fixture = $this->build_certificate(2, 1);
+        $this->record_signed($fixture, 0);
+        $this->record_signed($fixture, 1);
+        signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'SIGNEDBYTES');
+
+        $newer = (int) $DB->insert_record('customcert_issues', (object) [
+            'customcertid' => $fixture->customcert->id,
+            'userid' => $fixture->learnerid,
+            'code' => \mod_customcert\certificate::generate_code(),
+            'emailed' => 0,
+            'timecreated' => time(),
+        ]);
+
+        // The renderer answers for the issue it is given, and for the newest when it is
+        // given none - which is what the learner's own download has always had.
+        $this->assertSame('SIGNEDBYTES',
+            $fixture->template->generate_pdf(false, $fixture->learnerid, true, false, $fixture->issueid));
+        $this->assertNotSame('SIGNEDBYTES',
+            $fixture->template->generate_pdf(false, $fixture->learnerid, true, false, $newer));
+        $this->assertNotSame('SIGNEDBYTES',
+            $fixture->template->generate_pdf(false, $fixture->learnerid, true));
+
+        // And the sender refuses the newer issue outright.
+        $this->assertSame(0, $this->run_email_task($fixture, $newer));
+        $this->assertSame(0, $this->emailed($newer));
+    }
+
+    /**
+     * Rows that count as complete with the stored document gone are held, not re-rendered.
+     *
+     * Re-rendering would produce an unsigned certificate, and attaching that is the same
+     * PREVIEW by another route. The accepted cost is that such an issue waits for an
+     * administrator rather than being mailed wrong.
+     */
+    public function test_complete_rows_with_the_stored_file_gone_are_held(): void {
+        $fixture = $this->build_certificate(2, 1);
+
+        $this->record_signed($fixture, 0);
+        $this->record_signed($fixture, 1);
+
+        $this->assertTrue(signing_progress::is_complete($fixture->template->get_id(), $fixture->issueid));
+        $this->assertNull(signing_progress::completed_document($fixture->context,
+            $fixture->template->get_id(), $fixture->issueid));
+        $this->assertSame(0, $this->run_email_task($fixture));
+        $this->assertSame(0, $this->emailed($fixture->issueid));
+    }
+
+    /**
+     * A chain that closes twice mails the certificate once.
+     *
+     * A template given another TTE element after the chain closed but before cron drains
+     * the queue reopens it, and the next official closes it again while emailed is still 0.
+     * Two queued tasks would mean the learner, every teacher and every emailothers address
+     * are sent the certificate twice.
+     */
+    public function test_completing_the_chain_twice_queues_one_email(): void {
+        $fixture = $this->build_certificate(2, 1);
+
+        signing_session::queue_certificate_email($fixture->issueid, (int) $fixture->customcert->id);
+        signing_session::queue_certificate_email($fixture->issueid, (int) $fixture->customcert->id);
+
+        $this->assertSame([$fixture->issueid], $this->queued_email_issueids());
+    }
+
+    /**
      * Queueing is asked for by issue, and an issue that does not exist earns no task.
      */
     public function test_a_missing_issue_queues_nothing(): void {
