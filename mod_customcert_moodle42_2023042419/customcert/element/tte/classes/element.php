@@ -373,11 +373,36 @@ class element extends \mod_customcert\element {
             ]);
         }
 
+        // Where the rest of this official's work is. The token link covers this element
+        // alone, and an official who signs for several diklat reaches the others only
+        // from here, so an operator needs to be able to point them at either.
+        $out .= \html_writer::div(
+            get_string('signingalllink', 'customcertelement_tte'), 'mt-2');
+        $out .= \html_writer::div(\html_writer::link(
+            new \moodle_url('/mod/customcert/element/tte/sign.php'),
+            get_string('signingpagetitle', 'customcertelement_tte')));
+
         $buttons = \html_writer::link(
             new \moodle_url('/mod/customcert/element/tte/regenerate.php',
                 ['elementid' => $elementid, 'sesskey' => sesskey()]),
             get_string('passphraseregenerate', 'customcertelement_tte'),
             ['class' => 'btn btn-secondary btn-sm']);
+
+        // The one way out of the account lock, and the only one there is: a verified
+        // row freezes the bound-account field, and since a verified passphrase is
+        // verified for every element of this official's that carries the same NIK, an
+        // element can be frozen by a sibling it shares a NIK with rather than by
+        // anything done to it. Without this the operator's only escape would be the NIK
+        // field, which is frozen too the moment the service knows the NIK. It stores
+        // nothing and reveals nothing: it forgets that a passphrase was accepted for
+        // this element and issues a fresh link, so whoever signs next proves their own.
+        if ($this->signer_user_is_locked()) {
+            $buttons .= ' ' . \html_writer::link(
+                new \moodle_url('/mod/customcert/element/tte/release.php',
+                    ['elementid' => $elementid, 'sesskey' => sesskey()]),
+                get_string('signeruserrelease', 'customcertelement_tte'),
+                ['class' => 'btn btn-secondary btn-sm']);
+        }
 
         $out .= \html_writer::div($buttons, 'mt-2');
 
