@@ -390,4 +390,109 @@ final class sign_ajax_test extends advanced_testcase {
         $this->assertArrayHasKey('morequeued', $all['strings']);
         $this->assertArrayHasKey(signing_session::REASON_TOO_MANY_FAILURES, $all['reasons']);
     }
+
+    /**
+     * A stranger posting another official's element id cannot spend their hour for them.
+     *
+     * This endpoint asks for a login, a sesskey, a POST and HTTPS, and nothing else:
+     * every authorisation question is asked inside sign_one(). So if the hourly signing
+     * ceiling were charged for a refusal the gates produced, any logged in account could
+     * post action=sign with somebody else's element id - they are small integers and
+     * guessable - collect ten refusals for nothing, and leave the real official's next
+     * genuine request being told to wait an hour for something they did not do. Nothing
+     * would be logged and nothing would be traced.
+     *
+     * The ceiling is read rather than asserted on directly, because it has no reader of
+     * its own that does not also count: sign_failures_exhausted() is the question, and a
+     * real signing attempt by the real official is the proof it was never charged.
+     */
+    public function test_a_stranger_cannot_spend_an_elements_signing_ceiling(): void {
+        $fixture = $this->build_queue(1);
+        $stranger = $this->getDataGenerator()->create_user();
+
+        for ($i = 0; $i < rate_limiter::SIGN_FAILURES_PER_HOUR * 3; $i++) {
+            $result = capturing_signing_session::sign_one((int) $stranger->id,
+                $fixture->issueids[0], $fixture->elementid, 'whatever-they-typed');
+
+            $this->assertFalse($result->signed);
+            $this->assertSame(signing_session::REASON_NOT_BOUND, $result->reason,
+                "attempt $i should be refused as not bound, not as throttled");
+        }
+
+        // Nothing was sent anywhere, so nothing may have been charged.
+        $this->assertSame([], capturing_signing_session::$calls);
+        $this->assertFalse(rate_limiter::sign_failures_exhausted($fixture->elementid));
+
+        // And the proof: the real official can still sign.
+        $result = capturing_signing_session::sign_one($fixture->officialid,
+            $fixture->issueids[0], $fixture->elementid, 'the-passphrase');
+        $this->assertTrue($result->signed);
+        $this->assertCount(1, capturing_signing_session::$calls);
+    }
+
+    /**
+     * A refusal that cost nothing never charges the hourly ceiling.
+     *
+     * The denial of service above is the sharp case; this is the blunt one. A tab left
+     * open through a finished run and then resubmitted answers alreadysigned, and lock
+     * contention answers signinginprogress up to four times per certificate because the
+     * browser retries three times. Either would have burned an official's own hour on
+     * requests that never reached the service.
+     */
+    public function test_a_gate_refusal_never_charges_the_ceiling(): void {
+        $fixture = $this->build_queue(1);
+
+        $first = capturing_signing_session::sign_one($fixture->officialid,
+            $fixture->issueids[0], $fixture->elementid, 'the-passphrase');
+        $this->assertTrue($first->signed);
+
+        for ($i = 0; $i < rate_limiter::SIGN_FAILURES_PER_HOUR * 2; $i++) {
+            $again = capturing_signing_session::sign_one($fixture->officialid,
+                $fixture->issueids[0], $fixture->elementid, 'the-passphrase');
+            $this->assertFalse($again->signed);
+            $this->assertSame(signing_session::REASON_ALREADY_SIGNED, $again->reason,
+                "resubmit $i should still say already signed, not throttled");
+        }
+
+        $this->assertFalse(rate_limiter::sign_failures_exhausted($fixture->elementid));
+        $this->assertCount(1, capturing_signing_session::$calls,
+            'only the one real signature should have reached the service');
+    }
+
+    /**
+     * A failure of the attempt itself does charge the ceiling, whatever its code says.
+     *
+     * The other half of the same rule, and the reason the Critical fix exists: an attempt
+     * that reached the service and did not produce a signature costs the element a tick,
+     * without anything reading why. Charging only some codes would be reading the cause,
+     * which cannot be done safely - the codes cannot separate a wrong passphrase from a
+     * service that is down - and a bypass that works for some codes is still a bypass.
+     */
+    public function test_a_failed_attempt_does_charge_the_ceiling(): void {
+        $fixture = $this->build_queue(rate_limiter::SIGN_FAILURES_PER_HOUR + 2);
+
+        capturing_signing_session::$throw = new \moodle_exception('signfailed',
+            'customcertelement_tte', '', 'the service said no');
+
+        $refusals = 0;
+        foreach ($fixture->issueids as $issueid) {
+            $result = capturing_signing_session::sign_one($fixture->officialid, $issueid,
+                $fixture->elementid, 'the-passphrase');
+            $this->assertFalse($result->signed);
+            $refusals++;
+
+            if ($result->reason === signing_session::REASON_TOO_MANY_FAILURES) {
+                break;
+            }
+        }
+
+        $this->assertSame(rate_limiter::SIGN_FAILURES_PER_HOUR + 1, $refusals,
+            'the ceiling should bite on the request after the last one it allowed');
+        $this->assertTrue(rate_limiter::sign_failures_exhausted($fixture->elementid));
+
+        // The refusal that names the throttle must not have reached the service, and must
+        // not say anything about the passphrase.
+        $this->assertCount(rate_limiter::SIGN_FAILURES_PER_HOUR,
+            capturing_signing_session::$calls);
+    }
 }

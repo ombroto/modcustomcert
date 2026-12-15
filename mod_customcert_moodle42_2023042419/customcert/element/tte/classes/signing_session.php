@@ -95,38 +95,51 @@ class signing_session {
         // action=sign was never counted anywhere and every repeat of it spent another
         // real signing operation against the national service.
         //
-        // It is metered here by channel and not by cause on purpose. The codes the
-        // service hands back cannot separate a wrong passphrase from a service that is
-        // down, so charging a failure to the official's permanent attempts would lock
-        // honest officials out of their own queue for the length of an outage. This
-        // ceiling charges the element instead, for one hour, and clears itself.
+        // It is metered by channel and not by cause on purpose. The codes the service
+        // hands back cannot separate a wrong passphrase from a service that is down, so
+        // charging a failure to the official's permanent attempts would lock honest
+        // officials out of their own queue for the length of an outage. This ceiling
+        // charges the element instead, for one hour, and clears itself.
         if (rate_limiter::sign_failures_exhausted($elementid)) {
             return self::refused(self::REASON_TOO_MANY_FAILURES);
         }
 
+        // Nothing is charged here. The first version of this charged every outcome that
+        // was not a signature, and that was a denial of service: this endpoint asks only
+        // for a login, a sesskey, a POST and HTTPS, and every authorisation question is
+        // asked inside attempt_sign(). Any logged in account could therefore post
+        // action=sign with somebody else's elementid - they are small integers - collect
+        // ten "not yours to sign" refusals for nothing, and leave the real official's
+        // next genuine request being told to wait an hour for something they did not do.
+        // Refusals that cost nothing did the same by accident: a stale tab resubmitted
+        // after a finished run returns alreadysigned, and lock contention returns
+        // signinginprogress up to four times per certificate because the browser retries.
+        //
+        // So the meter is charged at the attempt instead, by attempt_failed(), and the
+        // gates return through refused() and charge nothing. This reads no reason code:
+        // a gate refusal is one our own code produced before a byte was sent, which is
+        // knowable without asking BSrE anything. What is still counted is every failure
+        // of the attempt itself - transport, service auth, a rejected passphrase, any of
+        // them - with no inspection of which, because that is the part that costs a real
+        // signing operation and the part whose cause cannot be read safely.
+        //
         // static::, for the same reason the lock and the service call are reached that
         // way: self:: does not late-static-bind, so a subclass standing in for the
         // signing work would never be reached and a test built on one would be
         // exercising the real thing while believing otherwise.
-        $result = static::attempt_sign($userid, $issueid, $elementid, $passphrase);
-
-        if (!$result->signed) {
-            // Every failed outcome, whatever the reason code was. Deciding which codes
-            // deserve to be counted would be reading the cause again, which is the one
-            // thing this cannot do safely - and a bypass that only works for some codes
-            // is still a bypass.
-            rate_limiter::allow_sign_failure($elementid);
-        }
-
-        return $result;
+        return static::attempt_sign($userid, $issueid, $elementid, $passphrase);
     }
 
     /**
      * Does the signing itself, once the hourly ceiling has let the request through.
      *
-     * Split out from sign_one() so that the ceiling has exactly one place to read before
-     * the work and exactly one place to count after it. Every return in here is either a
-     * signature or a refusal, and sign_one() counts the refusals.
+     * Split out from sign_one() so the ceiling has one place to read before any work is
+     * done. Every return in here is a signature or a refusal, and which of the two kinds
+     * of refusal it is decides whether the hourly ceiling is charged: refused() for the
+     * gates, which cost nothing and must cost nothing, and attempt_failed() for a failure
+     * of the attempt, which is what the ceiling exists to count. There is exactly one of
+     * the latter, in the catch below - if a later edit adds a refusal after the service
+     * has been called, it belongs there too.
      *
      * @param int $userid the account asking to sign
      * @param int $issueid the customcert_issues id
@@ -240,7 +253,10 @@ class signing_session {
                 // say, and this row outlives the request the passphrase lived in.
                 signature_log::record_failed($issueid, $element, $order, $e);
 
-                return self::refused($e->errorcode);
+                // The one place the hourly ceiling is charged: an attempt was made, an
+                // operation may well have been spent, and it did not produce a signature.
+                // The code is passed through untouched and is not read on the way.
+                return self::attempt_failed($e->errorcode, $elementid);
             }
 
             // Kept whatever state it is in: partial or complete, this is what the next
@@ -439,6 +455,27 @@ class signing_session {
      */
     protected static function refused(string $reason): \stdClass {
         return (object) ['signed' => false, 'complete' => false, 'reason' => $reason];
+    }
+
+    /**
+     * Builds the refusal for an attempt that was made and did not produce a signature.
+     *
+     * The only thing that charges the hourly ceiling. Separate from refused() because the
+     * difference it marks is the difference between a request that cost the service an
+     * operation and one this plugin turned away for free - and charging the second kind
+     * handed any logged in account a way to lock an official out of their own queue.
+     *
+     * The reason is carried through and never examined. What makes this safe to charge is
+     * where it is called from, not what it is called with.
+     *
+     * @param string $reason the error code, as the service reported it
+     * @param int $elementid the element the attempt was made on
+     * @return \stdClass
+     */
+    protected static function attempt_failed(string $reason, int $elementid): \stdClass {
+        rate_limiter::allow_sign_failure($elementid);
+
+        return self::refused($reason);
     }
 
     /**

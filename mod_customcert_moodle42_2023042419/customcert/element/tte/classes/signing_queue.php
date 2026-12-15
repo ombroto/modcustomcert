@@ -167,7 +167,11 @@ class signing_queue {
      */
     public static function count_for_user(int $userid, ?int $customcertid = null,
             ?int $elementid = null): int {
-        $rows = self::waiting($userid, $customcertid);
+        // static::, not self::: this class's seam is waiting(), and self:: does not
+        // late-static-bind, so a stand-in for it is never reached through it. Two lock
+        // fixtures on this branch were inert for exactly that reason and the tests built
+        // on them were exercising the real thing while believing otherwise.
+        $rows = static::waiting($userid, $customcertid);
 
         if ($elementid === null) {
             return count($rows);

@@ -69,19 +69,27 @@ instead of its own.
 
 `element/tte/db/caches.php` declares the rate counters the plugin uses, including
 `signfailurerate`, the hourly per-element signing-failure ceiling. Moodle only rescans a
-plugin's `caches.php` when it detects an upgrade - `cache_helper::update_definitions()`
-runs from inside `upgrade_noncore()` and nowhere else - so **a new cache definition needs
-a version bump, or it is never registered.** `element/tte/version.php` is bumped whenever
-`db/caches.php` gains a definition, which is the only thing that makes the definition
-exist on a site that already holds the previous version. Do not "tidy up" a version bump
-that looks like it changed nothing else.
+plugin's `caches.php` as part of an upgrade - `cache_helper::update_definitions()` runs
+from inside `upgrade_noncore()` and nowhere else - so **a new cache definition needs a
+version bump, or the first code that asks for it is what discovers it is missing.**
+`element/tte/version.php` is bumped whenever `db/caches.php` gains a definition. Do not
+"tidy up" a version bump that looks like it changed nothing else.
 
-If signing fails with `coding_exception: The requested cache definition does not exist.`,
-that is this and nothing else: the site is running code that asks for a definition its
-installed version never registered. Visit **Site administration → Notifications** to let
-the upgrade run. If the version is already current and the error persists, purge caches
-(**Site administration → Development → Purge caches**). Signing is refused while this is
-true; nothing is signed wrongly and nothing is lost.
+Without the bump signing does not break outright - `cache_factory::create_definition()`
+notices the missing definition, resets the whole cache, reparses every plugin's
+`caches.php` and finds it. The cost is that the reset is triggered from inside an
+official's signing request: **the site's entire cache is purged mid-signature**, once, and
+a `DEBUG_DEVELOPER` warning is logged whose own text says to bump the version number. That
+is a surprise site-wide purge caused by somebody doing their job, which is reason enough.
+The `coding_exception` that follows in core only fires if the definition is still absent
+after the reparse, which means the file genuinely does not declare it.
+
+So if you see either `Cache definitions reparsed causing cache reset` in the logs or
+`coding_exception: The requested cache definition does not exist.`, the first thing to
+check is the version: visit **Site administration → Notifications** and let the upgrade
+run. If the installed version already matches `element/tte/version.php`, purge caches
+(**Site administration → Development → Purge caches**) and raise it - at that point the
+definition really is missing from the file, which is a bug, not a deployment step.
 
 Nothing here changes behaviour for a certificate **without** a TTE element. Most
 activities on this site have none, and their mail must keep flowing exactly as before —
