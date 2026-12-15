@@ -67,6 +67,22 @@ class signing_request {
             ];
         }
 
+        // The budget, enforced where it is spent. Without this, MAX_ATTEMPTS was a number
+        // nothing read: attempts climbed past five and the service was asked again, so
+        // the one person the cap stopped was the official who mistyped it - their link
+        // and their preview died while a session guessing passphrases ran unmetered.
+        // Refused before the service is asked and without spending anything, because
+        // there is nothing left to spend; the official needs a new link, which resets
+        // the budget, or a passphrase the service accepts, which resets it too.
+        //
+        // Deliberately not token_is_live(): that also fails an expired link, and this is
+        // the only check the central signing page passes through, where there is no token
+        // and officials sign long after their emailed link has aged out.
+        if (signer_store::attempts_exhausted($signer)) {
+            return self::refused(signing_session::REASON_NOT_VERIFIED,
+                get_string('passphraselinkinvalid', 'customcertelement_tte'));
+        }
+
         $elementdata = json_decode((string) $DB->get_field('customcert_elements', 'data',
             ['id' => $elementid], MUST_EXIST));
         $nik = (string) ($elementdata->nik ?? '');

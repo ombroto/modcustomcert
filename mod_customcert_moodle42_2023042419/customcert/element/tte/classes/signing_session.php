@@ -99,8 +99,18 @@ class signing_session {
         // store and checks nothing about the official's state. Without this the
         // service would be handed a passphrase it has never accepted from an official
         // who never proved one, and the operation would be spent finding that out.
+        //
+        // The spent budget is read here too, and means the same thing: five passphrases
+        // have been refused since the last one was accepted, so the stored "verified" is
+        // stale and whatever is in this request is demonstrably not what the service
+        // agreed to. may_sign() does not cover this - it asks about the binding, the
+        // order and the learner, and nothing about the budget - and signing is the other
+        // way a passphrase can be offered to BSrE, so leaving it out would have left the
+        // guessing path open one door further along. The expiry is deliberately not read
+        // here: a verified official signs for months, and their emailed link does not.
         $signer = signer_store::get_by_element($elementid);
-        if (!$signer || $signer->status !== signer_store::STATUS_VERIFIED) {
+        if (!$signer || $signer->status !== signer_store::STATUS_VERIFIED
+                || signer_store::attempts_exhausted($signer)) {
             return self::refused(self::REASON_NOT_VERIFIED);
         }
 

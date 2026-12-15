@@ -207,7 +207,25 @@ class signer_store {
         return !empty($record->token)
             && !empty($record->tokenexpiry)
             && $record->tokenexpiry > time()
-            && $record->attempts < self::MAX_ATTEMPTS;
+            && !self::attempts_exhausted($record);
+    }
+
+    /**
+     * Whether this official has spent every try the budget allows.
+     *
+     * Asked separately from token_is_live() because the two halves of that answer are
+     * enforced in different places. The expiry belongs to the link, and is read where a
+     * link is consumed. The budget belongs to the registered certificate behind the NIK,
+     * and has to be read wherever a passphrase is offered to the service - including the
+     * central signing page, which has no token in it at all. Keeping this inside
+     * token_is_live() rather than beside it would let the two drift, and a budget that
+     * one caller reads and another does not is how MAX_ATTEMPTS came to mean nothing.
+     *
+     * @param \stdClass $record a row from this table
+     * @return bool
+     */
+    public static function attempts_exhausted(\stdClass $record): bool {
+        return (int) $record->attempts >= self::MAX_ATTEMPTS;
     }
 
     /**

@@ -238,6 +238,60 @@ class signer_access_test extends advanced_testcase {
     }
 
     /**
+     * A spent budget stops the service being asked again, and costs nothing more.
+     *
+     * The cap exists to stop passphrase guessing, and until this guard it was enforced
+     * on no path that spent it: attempts climbed past five and the service was asked
+     * anyway, so the only person it stopped was the official who mistyped - their link
+     * and their preview died while a session guessing passphrases ran unmetered.
+     */
+    public function test_a_spent_budget_refuses_before_the_service_is_asked(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $fixture = $this->build_bound_element();
+        $DB->set_field(signer_store::TABLE, 'attempts', signer_store::MAX_ATTEMPTS,
+            ['id' => $fixture->signer->id]);
+
+        $answer = answering_signing_request::verify($fixture->official, $fixture->elementid, 'RAHASIA123');
+
+        $this->assertFalse($answer['verified']);
+        $this->assertEmpty(answering_signing_request::$calls, 'the service was not asked');
+
+        // The same words a dead token gets on the page: between them the two entry
+        // points must not say which kind of dead this link is.
+        $this->assertEquals(get_string('passphraselinkinvalid', 'customcertelement_tte'),
+            $answer['message']);
+
+        // Nothing left to spend, so nothing more is spent.
+        $this->assertEquals(signer_store::MAX_ATTEMPTS,
+            (int) $DB->get_field(signer_store::TABLE, 'attempts', ['id' => $fixture->signer->id]));
+    }
+
+    /**
+     * One try short of the cap still works.
+     *
+     * Without this the guard could be off by one in the direction nobody notices: a
+     * budget that refuses the try it was meant to allow looks exactly like a budget
+     * that works, until the official with four mistypes behind them cannot sign.
+     */
+    public function test_the_last_try_in_the_budget_is_allowed(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $fixture = $this->build_bound_element();
+        $DB->set_field(signer_store::TABLE, 'attempts', signer_store::MAX_ATTEMPTS - 1,
+            ['id' => $fixture->signer->id]);
+
+        $answer = answering_signing_request::verify($fixture->official, $fixture->elementid, 'RAHASIA123');
+
+        $this->assertTrue($answer['verified']);
+        $this->assertCount(1, answering_signing_request::$calls);
+    }
+
+    /**
      * The page the token link leads to is the signing session, and it collects nothing.
      *
      * A structural check, because the page is a script: what it guards is that the
