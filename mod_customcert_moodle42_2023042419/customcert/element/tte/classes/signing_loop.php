@@ -47,10 +47,19 @@ class signing_loop {
     /**
      * Builds the module's init argument for a queue.
      *
+     * The scope is what the page narrowed its queue to, and it travels with the loop so
+     * that the endpoint can count what is still waiting in exactly the same scope. Without
+     * it the loop can only report what it was handed, and an official who holds two
+     * consecutive positions in one chain is told "done" while the certificates their own
+     * first signature just made eligible sit in a queue nobody mentions.
+     *
      * @param array $items the queue, as signing_queue::items_for_user() returned it
+     * @param int|null $customcertid the activity the page narrowed to, or null for all of them
+     * @param int|null $elementid the element the page narrowed to, or null for all of them
      * @return array the module's init argument
      */
-    public static function config(array $items): array {
+    public static function config(array $items, ?int $customcertid = null,
+            ?int $elementid = null): array {
         $reasons = [];
         foreach ([
             signing_session::REASON_NOT_BOUND,
@@ -78,6 +87,8 @@ class signing_loop {
             'endpoint' => (new \moodle_url('/mod/customcert/element/tte/sign_ajax.php'))->out(false),
             'sesskey' => sesskey(),
             'items' => $queue,
+            'scopecustomcertid' => (int) $customcertid,
+            'scopeelementid' => (int) $elementid,
             'formid' => form\signing_form::FORM_ID,
             'inputid' => form\signing_form::INPUT_ID,
             'submitid' => form\signing_form::SUBMIT_ID,
@@ -97,6 +108,8 @@ class signing_loop {
                 'networkfailed' => get_string('signingnetworkfailed', 'customcertelement_tte'),
                 'verifying' => get_string('signingverifying', 'customcertelement_tte'),
                 'verified' => get_string('signingverified', 'customcertelement_tte'),
+                'morequeued' => get_string('signingmorequeued', 'customcertelement_tte',
+                    (object) ['count' => '{count}']),
             ],
         ];
     }

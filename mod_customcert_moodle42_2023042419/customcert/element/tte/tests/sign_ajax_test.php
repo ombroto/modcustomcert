@@ -359,4 +359,35 @@ final class sign_ajax_test extends advanced_testcase {
         $this->assertStringContainsString('verdicts[item.elementid]', $code,
             'the loop must carry a verdict for each element');
     }
+
+    /**
+     * The loop is told the scope it is running in, so it can be told when more arrives.
+     *
+     * An official holding two consecutive positions in a chain makes their own second
+     * position eligible by finishing the first, and those certificates were not in the
+     * list the page handed the loop. Without the scope travelling with the loop the
+     * endpoint cannot count what is still waiting in the same terms the page used, and
+     * the official is told "done" with work still queued.
+     */
+    public function test_the_loop_carries_the_scope_its_page_narrowed_to(): void {
+        $fixture = $this->build_queue(1);
+        $items = signing_queue::items_for_user($fixture->officialid);
+        $this->assertNotEmpty($items);
+
+        $all = signing_loop::config($items);
+        $this->assertSame(0, $all['scopecustomcertid']);
+        $this->assertSame(0, $all['scopeelementid']);
+
+        $filtered = signing_loop::config($items, $fixture->customcertid);
+        $this->assertSame($fixture->customcertid, $filtered['scopecustomcertid']);
+
+        $token = signing_loop::config($items, null, $fixture->elementid);
+        $this->assertSame($fixture->elementid, $token['scopeelementid']);
+        $this->assertSame(0, $token['scopecustomcertid']);
+
+        // Both of the strings this wave added have to reach the browser, or the loop
+        // renders a bare error code at an official.
+        $this->assertArrayHasKey('morequeued', $all['strings']);
+        $this->assertArrayHasKey(signing_session::REASON_TOO_MANY_FAILURES, $all['reasons']);
+    }
 }

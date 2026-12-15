@@ -162,10 +162,21 @@ class signing_queue {
      *
      * @param int $userid the signing official's Moodle account
      * @param int|null $customcertid narrow the count to one activity
+     * @param int|null $elementid narrow the count to one signing element
      * @return int
      */
-    public static function count_for_user(int $userid, ?int $customcertid = null): int {
-        return count(self::waiting($userid, $customcertid));
+    public static function count_for_user(int $userid, ?int $customcertid = null,
+            ?int $elementid = null): int {
+        $rows = self::waiting($userid, $customcertid);
+
+        if ($elementid === null) {
+            return count($rows);
+        }
+
+        // Filtered here rather than in the query, for the same reason the activity limit
+        // is: the order gate has to have run first, or the count would include
+        // certificates whose turn has not come.
+        return count(array_filter($rows, fn($row) => (int) $row->elementid === $elementid));
     }
 
     /**

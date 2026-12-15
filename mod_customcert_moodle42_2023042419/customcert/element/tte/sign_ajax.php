@@ -104,12 +104,27 @@ if ($action === 'verify') {
     // the two ids, and the account is this session's, not a field of the post.
     $result = signing_session::sign_one((int) $USER->id, $issueid, $elementid, $passphrase);
 
+    // What is still waiting after this one, in the scope the page the loop is running on
+    // narrowed its queue to. The loop was handed its list when the page loaded, so it
+    // cannot know that finishing position 1 of a chain has just made position 2 eligible
+    // - those certificates were not in the list and never will be. Without this the
+    // official is told "done" and leaves with work still queued.
+    //
+    // Counted for this account only, and the scope can only narrow it further, so a
+    // number typed into either of these parameters cannot reveal anything about anyone
+    // else's queue.
+    $scopecustomcertid = optional_param('scopecustomcertid', 0, PARAM_INT);
+    $scopeelementid = optional_param('scopeelementid', 0, PARAM_INT);
+
     // Only the code sign_one() returned. A service reply can quote the passphrase
     // straight back, so no exception message and no debugging() output goes in here.
     $answer = [
         'signed' => (bool) $result->signed,
         'complete' => (bool) $result->complete,
         'reason' => $result->reason,
+        'remaining' => \customcertelement_tte\signing_queue::count_for_user((int) $USER->id,
+            $scopecustomcertid > 0 ? $scopecustomcertid : null,
+            $scopeelementid > 0 ? $scopeelementid : null),
     ];
 }
 

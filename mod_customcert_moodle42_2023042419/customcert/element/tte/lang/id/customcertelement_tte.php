@@ -145,6 +145,7 @@ $string['signingitemfailed'] = '{$a->learnername}: {$a->reason}';
 $string['signingkeeptabopen'] = 'Biarkan tab ini tetap terbuka sampai penandatanganan selesai. Bila ditutup atau Anda meninggalkan halaman ini, sertifikat yang sudah ditandatangani tetap tersimpan dan sisanya kembali masuk antrean Anda untuk lain waktu.';
 $string['signingnetworkfailed'] = 'Situs ini tidak dapat dihubungi, sehingga sertifikat ini belum ditandatangani. Sertifikat ini tetap berada di antrean Anda.';
 $string['signingneedsjs'] = 'Penandatanganan memerlukan JavaScript, yang sedang dimatikan di peramban ini. Tombol mulai tetap nonaktif sampai JavaScript dinyalakan, supaya passphrase Anda tidak pernah terkirim ke tempat yang tidak memakainya. Nyalakan JavaScript untuk situs ini lalu muat ulang halaman.';
+$string['signingmorequeued'] = 'Ada sertifikat lain yang menjadi siap untuk Anda selagi Anda menandatangani: {$a->count}. Muat ulang halaman ini untuk menandatanganinya.';
 $string['signingnothingtosign'] = 'Tidak ada sertifikat yang menunggu tanda tangan Anda saat ini.';
 $string['signingpagetitle'] = 'Tanda tangani sertifikat';
 $string['signingpostrequired'] = 'Permintaan penandatanganan harus dikirim sebagai POST.';

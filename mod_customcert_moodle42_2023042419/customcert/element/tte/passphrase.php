@@ -177,7 +177,7 @@ $mform->set_data(['customcertid' => 0]);
 // place. Both are needed, and neither is a substitute for the other.
 if ($items) {
     $PAGE->requires->js_call_amd('customcertelement_tte/signing_session', 'init',
-        [signing_loop::config($items)]);
+        [signing_loop::config($items, null, (int) $record->elementid)]);
 }
 
 echo $OUTPUT->header();

@@ -141,6 +141,7 @@ $string['signingitemfailed'] = '{$a->learnername}: {$a->reason}';
 $string['signingkeeptabopen'] = 'Keep this tab open until signing has finished. If you close it or leave this page, the certificates already signed stay signed and the rest go back into your queue for next time.';
 $string['signingnetworkfailed'] = 'This site could not be reached, so this certificate was not signed. It stays in your queue.';
 $string['signingneedsjs'] = 'Signing needs JavaScript, which is switched off in this browser. The start button stays disabled until it is on, so that your passphrase is never sent anywhere it would not be used. Switch JavaScript on for this site and reload the page.';
+$string['signingmorequeued'] = 'More certificates became ready for you while you were signing: {$a->count}. Reload this page to sign them.';
 $string['signingnothingtosign'] = 'No certificates are waiting for your signature right now.';
 $string['signingpagetitle'] = 'Sign certificates';
 $string['signingpostrequired'] = 'A signing request must be sent as a POST.';

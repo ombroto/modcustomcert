@@ -141,6 +141,8 @@ define([], function() {
             var post = function(fields, passphrase) {
                 var body = new FormData();
                 body.append('sesskey', config.sesskey);
+                body.append('scopecustomcertid', config.scopecustomcertid);
+                body.append('scopeelementid', config.scopeelementid);
                 body.append('passphrase', passphrase);
                 Object.keys(fields).forEach(function(key) {
                     body.append(key, fields[key]);
@@ -173,6 +175,14 @@ define([], function() {
                 var signed = 0;
                 var failed = 0;
                 var deferred = 0;
+
+                // What the server last said was still waiting in this page's scope. The
+                // list this loop was handed is a snapshot of the queue as the page loaded,
+                // and signing from it changes the queue: an official holding two
+                // consecutive positions in one chain makes their own second position
+                // eligible by finishing the first, and those certificates were never in
+                // the list. Null until the server has answered once.
+                var remaining = null;
 
                 /**
                  * Shows how far the loop has got.
@@ -210,12 +220,23 @@ define([], function() {
                 var finish = function() {
                     passphrase = null;
 
+                    // Anything left over that this session cannot account for is work that
+                    // became eligible while it ran. The ones it failed on and the ones it
+                    // deferred are still in the server's count and are not news, so they
+                    // come off first - without that the official would be told to reload
+                    // for certificates they have just been told about by name.
+                    var extra = (remaining === null) ? 0 : remaining - failed - deferred;
+                    var tail = config.strings.done;
+                    if (extra > 0) {
+                        tail += ' ' + fill(config.strings.morequeued, {count: extra});
+                    }
+
                     render();
                     say(fill(config.strings.summary, {
                         signed: signed,
                         failed: failed,
                         pending: deferred
-                    }) + ' ' + config.strings.done);
+                    }) + ' ' + tail);
                 };
 
                 /**
@@ -270,6 +291,12 @@ define([], function() {
 
                     post({issueid: item.issueid, elementid: item.elementid, action: 'sign'}, passphrase)
                         .then(function(result) {
+                            // Read before the outcome is acted on, so it is up to date
+                            // whether this certificate was signed or refused.
+                            if (result && typeof result.remaining === 'number') {
+                                remaining = result.remaining;
+                            }
+
                             if (result && result.signed) {
                                 queue.shift();
                                 signed++;

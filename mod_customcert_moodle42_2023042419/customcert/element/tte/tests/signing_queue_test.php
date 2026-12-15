@@ -296,4 +296,34 @@ final class signing_queue_test extends advanced_testcase {
         $this->assertSame(7, signing_queue::count_for_user((int) $official->id));
         $this->assertNotEmpty($bound->issueids);
     }
+
+    /**
+     * Finishing one position of a chain puts the next one in the same official's queue.
+     *
+     * The browser loop is handed its list when the page loads, so when one official
+     * holds two consecutive positions the certificates their own first signature makes
+     * eligible were never in that list. The loop reports "done" and the official leaves
+     * with work still queued, which is why the endpoint has to be able to count what is
+     * waiting for one element as well as for one activity.
+     */
+    public function test_a_chain_position_becomes_countable_once_its_predecessor_signs(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $official = $this->getDataGenerator()->create_user();
+        $a = $this->build_activity($course, 'Chain', [$official->id, $official->id], 2);
+
+        $first = $a->elementids[0];
+        $second = $a->elementids[1];
+
+        $this->assertSame(2, signing_queue::count_for_user((int) $official->id, null, $first));
+        $this->assertSame(0, signing_queue::count_for_user((int) $official->id, null, $second));
+
+        foreach ($a->issueids as $issueid) {
+            signature_log::record_signed($issueid, $this->load_signer($first), 1, null);
+        }
+
+        $this->assertSame(0, signing_queue::count_for_user((int) $official->id, null, $first));
+        $this->assertSame(2, signing_queue::count_for_user((int) $official->id, null, $second));
+        $this->assertSame(2, signing_queue::count_for_user((int) $official->id));
+    }
 }
