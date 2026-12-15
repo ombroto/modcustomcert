@@ -101,9 +101,9 @@ class no_passphrase_storage_test extends advanced_testcase {
      *
      * This checks the shape of what verifying leaves behind; it is NOT a guard on the
      * session or the cache. No passphrase passes through this test, so a code path
-     * that stashed one in $SESSION or in MUC would not be caught here. Catching that
-     * needs a request that actually carries a passphrase, which is the signing page
-     * Task 8 builds - the end-to-end test belongs there, and is required of it.
+     * that stashed one in $SESSION or in MUC would not be caught here. That guard is
+     * test_a_whole_verify_and_sign_leaves_the_passphrase_nowhere below, which is the
+     * only test in this plugin with a passphrase in its hands.
      */
     public function test_verifying_leaves_behind_only_a_status_and_a_timestamp(): void {
         global $DB, $SESSION;
@@ -123,8 +123,8 @@ class no_passphrase_storage_test extends advanced_testcase {
         }
 
         // Tripwires, not guards: nothing here puts a passphrase into the session or the
-        // cache, so these pass vacuously today. They are kept because they start working
-        // the moment Task 8's test drives a real passphrase through this process.
+        // cache, so these pass vacuously. The sweep that does not is the end-to-end test
+        // below; these are kept only because they cost nothing to keep.
         foreach ((array) $SESSION as $property => $value) {
             $this->assertStringNotContainsString(self::SECRET, json_encode($value), $property);
         }
