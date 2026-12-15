@@ -65,6 +65,24 @@ instead of its own.
    its signature rows go with it.
 4. Only then move the upgraded copy into place.
 
+## The element's cache definitions
+
+`element/tte/db/caches.php` declares the rate counters the plugin uses, including
+`signfailurerate`, the hourly per-element signing-failure ceiling. Moodle only rescans a
+plugin's `caches.php` when it detects an upgrade - `cache_helper::update_definitions()`
+runs from inside `upgrade_noncore()` and nowhere else - so **a new cache definition needs
+a version bump, or it is never registered.** `element/tte/version.php` is bumped whenever
+`db/caches.php` gains a definition, which is the only thing that makes the definition
+exist on a site that already holds the previous version. Do not "tidy up" a version bump
+that looks like it changed nothing else.
+
+If signing fails with `coding_exception: The requested cache definition does not exist.`,
+that is this and nothing else: the site is running code that asks for a definition its
+installed version never registered. Visit **Site administration → Notifications** to let
+the upgrade run. If the version is already current and the error persists, purge caches
+(**Site administration → Development → Purge caches**). Signing is refused while this is
+true; nothing is signed wrongly and nothing is lost.
+
 Nothing here changes behaviour for a certificate **without** a TTE element. Most
 activities on this site have none, and their mail must keep flowing exactly as before —
 that is why the hold is conditional on `template::has_tte_element()` rather than applied
