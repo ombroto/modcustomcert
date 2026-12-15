@@ -200,9 +200,20 @@ class signing_session {
             signed_store::store($context, $issueid, $filename, $signed);
             signature_log::record_signed($issueid, $element, $order, $documentid);
 
+            // Read after the row is written, never before: the row this call just inserted
+            // is part of the count, and asking first would leave the last signature of a
+            // chain looking partial and the learner's mail never sent.
+            $complete = signing_progress::is_complete((int) $templaterecord->id, $issueid);
+            if ($complete) {
+                // The certificate the learner was promised now exists, so the mail the
+                // issue task held back is queued here - the only moment anything can know
+                // the chain has closed.
+                self::queue_certificate_email($issueid, (int) $issue->customcertid);
+            }
+
             return (object) [
                 'signed' => true,
-                'complete' => signing_progress::is_complete((int) $templaterecord->id, $issueid),
+                'complete' => $complete,
                 'reason' => null,
             ];
         } finally {
@@ -210,6 +221,39 @@ class signing_session {
             // signature cannot strand the element until the lock times out.
             $lock->release();
         }
+    }
+
+    /**
+     * Queues the certificate email for an issue whose chain has just closed.
+     *
+     * Always an adhoc task, even where customcert/useadhoc is off and the issue task runs
+     * the sender inline. Inline there means inside cron; inline here would mean inside the
+     * official's own signing request, where the sender's cron_setup_user() would swap the
+     * current user out from under the rest of the request, and where a slow mail server or
+     * a thrown exception would stall or break a signing loop that has already spent a real
+     * signing operation. Queueing is the only shape that keeps the two apart.
+     *
+     * Only an issue still waiting for its mail is queued. A row already emailed = 1 was
+     * mailed before this branch existed - watermarked or not - and this change must not
+     * send to it again: a site upgrading with a backlog of such rows would otherwise mail
+     * its entire history the first time an official signed anything.
+     *
+     * @param int $issueid the customcert_issues id
+     * @param int $customcertid the customcert activity id the issue belongs to
+     */
+    public static function queue_certificate_email(int $issueid, int $customcertid): void {
+        global $DB;
+
+        $emailed = $DB->get_field('customcert_issues', 'emailed', ['id' => $issueid]);
+        if ($emailed === false || !empty($emailed)) {
+            // Either the issue is gone, or it has already had its mail. Neither is an
+            // error here and neither earns a second message.
+            return;
+        }
+
+        $task = new \mod_customcert\task\email_certificate_task();
+        $task->set_custom_data(['issueid' => $issueid, 'customcertid' => $customcertid]);
+        \core\task\manager::queue_adhoc_task($task);
     }
 
     /**

@@ -117,6 +117,37 @@ class email_certificate_task extends \core\task\adhoc_task {
         $template->name = $customcert->templatename;
         $template->contextid = $customcert->contextid;
         $template = new \mod_customcert\template($template);
+
+        // A certificate carrying a TTE element is mailed only once every official in its
+        // chain has signed. Before that the only document that can be rendered is the
+        // learner's PREVIEW copy, which says in as many words that it is not a valid
+        // certificate, and that is what the attachment below would carry - to the learner,
+        // to the teachers and to emailothers alike, which is why this sits above all three.
+        //
+        // Returning leaves emailed untouched, so the issue stays eligible and the signing
+        // session mails it the moment the last signature lands. It also means a row already
+        // emailed = 1 is never revisited by this change: nothing here ever clears the flag,
+        // and the senders below are simply skipped.
+        //
+        // Why both questions: is_complete() counts signature rows, and certificates issued
+        // before that table existed have none. The code this replaced kept a stored file
+        // only when the whole chain had succeeded, so such a file is fully signed by
+        // construction - without is_legacy_complete() every certificate from before the
+        // upgrade would look unsigned and its mail would be held for a signature that can
+        // never arrive. The same pair \mod_customcert\template serves the learner on, so
+        // the two can never disagree about whether a document is valid.
+        //
+        // class_exists() because mod_customcert ships without this subplugin nearly
+        // everywhere. On a site that does not have it there is no TTE element, nothing to
+        // wait for, and no class to ask - so the hold must not even be considered, and the
+        // task behaves exactly as it did before.
+        if (class_exists('\customcertelement_tte\signing_progress')
+                && $template->has_tte_element()
+                && !\customcertelement_tte\signing_progress::is_complete((int) $customcert->templateid, (int) $issueid)
+                && !\customcertelement_tte\signing_progress::is_legacy_complete($context, (int) $issueid)) {
+            return;
+        }
+
         try {
             $filecontents = $template->generate_pdf(false, $user->id, true);
         } catch (\moodle_exception $e) {

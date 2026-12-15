@@ -127,6 +127,11 @@ class issue_certificates_task extends \core\task\scheduled_task {
             // Get the context.
             $context = \context::instance_by_id($customcert->contextid);
 
+            // Worked out once per activity rather than once per learner: whether this
+            // certificate's mail waits for signatures is a property of the template, and
+            // asking inside the user loop would repeat the query for every candidate.
+            $emailwaits = self::email_waits_for_signatures($customcert);
+
             // Get a list of all the issues.
             $sql = "SELECT u.id
                       FROM {customcert_issues} ci
@@ -190,8 +195,14 @@ class issue_certificates_task extends \core\task\scheduled_task {
                 $issueid = empty($issue) ?
                     \mod_customcert\certificate::issue_certificate($customcert->id, $filtereduser->id) : $issue->id;
 
-                // Validate issueid and one last check for emailed.
-                if (!empty($issueid) && empty($issue->emailed)) {
+                // Validate issueid and one last check for emailed. A certificate whose
+                // template carries a TTE element is issued exactly as before - the learner
+                // can download the PREVIEW copy from the activity page at any time - but
+                // its mail is not sent here: at issue time not one signature exists, so
+                // every address on it would receive the PREVIEW and never the valid
+                // certificate. emailed stays 0, so the issue is still picked up by the
+                // signing session once the chain closes.
+                if (!empty($issueid) && empty($issue->emailed) && !$emailwaits) {
                     // We create a new adhoc task to send the email.
                     $task = new \mod_customcert\task\email_certificate_task();
                     $task->set_custom_data(['issueid' => $issueid, 'customcertid' => $customcert->id]);
@@ -204,5 +215,35 @@ class issue_certificates_task extends \core\task\scheduled_task {
                 }
             }
         }
+    }
+
+    /**
+     * Tells whether this certificate's mail waits for the officials to sign it.
+     *
+     * True only for a template that carries a TTE element: those certificates are signed
+     * by officials after the issue exists, so there is nothing valid to attach yet. For
+     * every other template - the overwhelming majority of activities on any site - this is
+     * false and the mail goes out exactly as it always has.
+     *
+     * class_exists() because mod_customcert ships without the customcertelement_tte
+     * subplugin almost everywhere. Where it is absent no element of that kind can be
+     * rendered or signed, so holding a certificate's mail on the strength of a leftover
+     * row would hold it for a signature nothing can ever deliver.
+     *
+     * @param \stdClass $customcert the certificate activity, carrying templateid, templatename and contextid
+     * @return bool
+     */
+    protected static function email_waits_for_signatures(\stdClass $customcert): bool {
+        if (!class_exists('\\customcertelement_tte\\signing_progress')) {
+            return false;
+        }
+
+        $template = new \mod_customcert\template((object) [
+            'id' => $customcert->templateid,
+            'name' => $customcert->templatename,
+            'contextid' => $customcert->contextid,
+        ]);
+
+        return $template->has_tte_element();
     }
 }
