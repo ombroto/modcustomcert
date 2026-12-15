@@ -1,0 +1,17 @@
+MUTANTS = [
+ ('A: initial verify keyed to item 0 again',
+  'var elementid = elements[index];',
+  'var elementid = config.items[0].elementid;'),
+ ('B: the loop stops proving per element',
+  'if (verdicts[item.elementid] === undefined) {',
+  'if (false) {'),
+ ('C: an unproved element is signed anyway',
+  'if (verdicts[item.elementid] !== true) {',
+  'if (false) {'),
+ ('D: the verdict is not remembered',
+  "                                verdicts[item.elementid] = (answer && answer.verified)\n                                    ? true\n                                    : (answer && answer.message\n                                        ? answer.message\n                                        : config.strings.networkfailed);",
+  "                                verdicts[item.elementid] = true;"),
+ ('E: a refused element stops the whole session',
+  '                            prove(index + 1);\n                        }).catch(function() {',
+  '                            passphrase = null;\n                            running = false;\n                            say(proved[elementid]);\n                        }).catch(function() {'),
+]

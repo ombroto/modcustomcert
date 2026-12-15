@@ -1,0 +1,16 @@
+MUTANTS = [
+ ('A: sign_one no longer reads the ceiling', 'classes/signing_session.php',
+  'if (rate_limiter::sign_failures_exhausted($elementid)) {',
+  'if (false && rate_limiter::sign_failures_exhausted($elementid)) {'),
+ ('B: sign_one no longer counts a failure', 'classes/signing_session.php',
+  '        if (!$result->signed) {', '        if (false) {'),
+ ('C: allow_sign_failure off by one', 'classes/rate_limiter.php',
+  'if ($used >= self::SIGN_FAILURES_PER_HOUR) {\n            return false;\n        }\n\n        $cache->set($key, $used + 1);',
+  'if ($used > self::SIGN_FAILURES_PER_HOUR) {\n            return false;\n        }\n\n        $cache->set($key, $used + 1);'),
+ ('D: sign_failures_exhausted always says no', 'classes/rate_limiter.php',
+  'return (int) $cache->get((string) $elementid) >= self::SIGN_FAILURES_PER_HOUR;', 'return false;'),
+ ('E: successes counted against the ceiling', 'classes/signing_session.php',
+  '        if (!$result->signed) {', '        if (true) {'),
+ ('F: the ceiling is per site, not per element', 'classes/rate_limiter.php',
+  "        $key = (string) $elementid;", "        $key = 'all';"),
+]
