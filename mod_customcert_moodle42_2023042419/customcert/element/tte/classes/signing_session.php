@@ -138,7 +138,14 @@ class signing_session {
         // its result - quietly dropping a signature from a legally signed certificate,
         // with both rows saying signed and nothing in the table to show it happened.
         // The base document is read inside the lock for exactly that reason.
-        $lock = self::get_lock($issueid, $elementid);
+        //
+        // static::, not self::, and the same for the two other calls in this class that
+        // reach outside the plugin - the service and the task queue. self:: does not
+        // late-static-bind, so a subclass override of a seam is never reached through it:
+        // the suite's lockless_signing_session and counting_lock_signing_session both
+        // override get_lock(), and while this line read self:: both were inert and the two
+        // tests built on them were exercising the real lock while believing otherwise.
+        $lock = static::get_lock($issueid, $elementid);
         if (!$lock) {
             // Its own code, and the only one of them that means try again: the request
             // holding the lock can still fail, and calling this "already signed" would
@@ -208,7 +215,7 @@ class signing_session {
                 // The certificate the learner was promised now exists, so the mail the
                 // issue task held back is queued here - the only moment anything can know
                 // the chain has closed.
-                self::queue_certificate_email($issueid, (int) $issue->customcertid);
+                static::queue_certificate_email($issueid, (int) $issue->customcertid);
             }
 
             return (object) [
