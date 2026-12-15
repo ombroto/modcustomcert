@@ -157,4 +157,40 @@ class external_test extends advanced_testcase {
         $this->expectException('required_capability_exception');
         external::delete_issue($customcert->id, $i2);
     }
+
+    /**
+     * delete_issue() must not fatal on a site without the TTE subplugin.
+     *
+     * This file is one of the four in this copy of mod_customcert that reach into
+     * customcertelement_tte, and mod_customcert ships without that subplugin nearly
+     * everywhere. The other three have always had a guard; this one did not, so on a
+     * stock site the ordinary act of deleting an issue from the report was a fatal
+     * error. See DEPLOY-TTE.md.
+     *
+     * Asserted on the source, because the subplugin cannot be made absent inside a run
+     * of this suite - it is installed, so class_exists() answers true whatever the test
+     * would prefer. What can be checked is that the guard is there and that both calls
+     * are behind it.
+     *
+     * @covers \external::delete_issue
+     */
+    public function test_delete_issue_guards_its_call_into_the_tte_subplugin() {
+        $source = file_get_contents(__DIR__ . '/../classes/external.php');
+
+        $guard = strpos($source, "class_exists('\\customcertelement_tte\\signing_progress')");
+        $store = strpos($source, '\customcertelement_tte\signed_store::delete');
+        $log = strpos($source, '\customcertelement_tte\signature_log::delete_for_issue');
+
+        $this->assertNotFalse($guard, 'the call into the subplugin must be guarded');
+        $this->assertNotFalse($store);
+        $this->assertNotFalse($log);
+        $this->assertLessThan($store, $guard, 'the stored document call is behind the guard');
+        $this->assertLessThan($log, $guard, 'and so is the signature row call');
+
+        // The deploy note exists to name the files that are not stock, so it has to name
+        // this one - a note that is wrong about its own scope is worse than no note.
+        $deploy = file_get_contents(__DIR__ . '/../DEPLOY-TTE.md');
+        $this->assertStringContainsString('classes/external.php', $deploy);
+        $this->assertStringNotContainsString('## The three files', $deploy);
+    }
 }

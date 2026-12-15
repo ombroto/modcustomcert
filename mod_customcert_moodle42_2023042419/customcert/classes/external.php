@@ -14,6 +14,25 @@
 // You should have received a copy of the GNU General Public License
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
+// TTE DEPLOYMENT WARNING - this file is not stock mod_customcert.
+//
+// delete_issue() removes the signed document and the signature rows that belong to
+// the issue it is deleting, so neither is left in the file area or the table with
+// nothing pointing at it.
+//
+// Upgrading mod_customcert overwrites this file. Unlike the other three the loss is
+// not an unheld email: it is a signed PDF and a set of signature rows left behind for
+// an issue that no longer exists, which a later issue for the same learner can then be
+// served instead of its own document. The other three files changed for the TTE
+// signing chain are:
+//
+//   - classes/task/email_certificate_task.php
+//   - classes/task/issue_certificates_task.php
+//   - classes/template.php
+//
+// See DEPLOY-TTE.md in the plugin root before upgrading.
+// ---------------------------------------------------------------------------------
+
 /**
  * This is the external API for this tool.
  *
@@ -242,8 +261,17 @@ class external extends external_api {
 
         // The signed PDF belongs to this issue, so it goes with it rather than
         // lingering in the file area with nothing left pointing at it.
-        \customcertelement_tte\signed_store::delete($context, (int) $issue->id);
-        \customcertelement_tte\signature_log::delete_for_issue((int) $issue->id);
+        //
+        // class_exists() because mod_customcert ships without this subplugin nearly
+        // everywhere. On a site that does not have it there is no signed document and no
+        // signature row to remove, and without the guard this path fatals the moment
+        // anyone deletes an issue from the report - which is the ordinary way issues are
+        // deleted. The other three files this copy of mod_customcert changes have carried
+        // the same guard from the start; this one was missed.
+        if (class_exists('\customcertelement_tte\signing_progress')) {
+            \customcertelement_tte\signed_store::delete($context, (int) $issue->id);
+            \customcertelement_tte\signature_log::delete_for_issue((int) $issue->id);
+        }
 
         // Delete the issue.
         return $DB->delete_records('customcert_issues', ['id' => $issue->id]);

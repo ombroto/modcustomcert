@@ -31,11 +31,12 @@
 // Upgrading mod_customcert overwrites this file and silently restores the unheld
 // email: learners then receive, and are marked emailed = 1 for, a PDF watermarked
 // "BELUM DITANDATANGANI SECARA ELEKTRONIK - DOKUMEN INI BUKAN SERTIFIKAT SAH", with
-// no error anywhere and nothing left to correct it. The other two files changed for
-// the same reason are:
+// no error anywhere and nothing left to correct it. The other three files changed for
+// the TTE signing chain are:
 //
 //   - classes/task/issue_certificates_task.php
 //   - classes/template.php
+//   - classes/external.php
 //
 // See DEPLOY-TTE.md in the plugin root before upgrading.
 // ---------------------------------------------------------------------------------
