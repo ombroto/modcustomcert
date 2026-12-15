@@ -67,6 +67,9 @@ class signing_session {
     /** @var string the certificate cannot be signed through this element at all. */
     const REASON_NOT_SIGNABLE = 'issuenotsignable';
 
+    /** @var string another request is signing this element of this issue right now. */
+    const REASON_SIGNING_IN_PROGRESS = 'signinginprogress';
+
     /** @var string the lock factory that serialises signing one element of one issue. */
     const LOCK_TYPE = 'customcertelement_tte_sign';
 
@@ -127,13 +130,21 @@ class signing_session {
         // The base document is read inside the lock for exactly that reason.
         $lock = self::get_lock($issueid, $elementid);
         if (!$lock) {
-            // Someone is signing this very element right now; that is the honest answer,
-            // not a stack trace. The browser's loop moves on and the certificate stays in
-            // the queue if the other request fails.
-            return self::refused(self::REASON_ALREADY_SIGNED);
+            // Its own code, and the only one of them that means try again: the request
+            // holding the lock can still fail, and calling this "already signed" would
+            // tell the official a certificate is done that nobody has signed.
+            return self::refused(self::REASON_SIGNING_IN_PROGRESS);
         }
 
         try {
+            // Read again under the lock, before a byte is rendered or read: the request
+            // that held the lock before this one may have signed this very element, and
+            // finding that out after a full render would hold the lock across work that
+            // was never needed.
+            if (signing_progress::is_signed($issueid, $elementid)) {
+                return self::refused(self::REASON_ALREADY_SIGNED);
+            }
+
             if ($order === 1) {
                 // Rendered for signing, not for reading: the learner's copy of an unfinished
                 // certificate carries the PREVIEW watermark, and sending that to the service
@@ -149,13 +160,6 @@ class signing_session {
                 }
                 $content = $stored->get_content();
                 $filename = $stored->get_filename();
-            }
-
-            // Read again, as late as it can be: two tabs can both pass the gate above while
-            // the first is still rendering, and a signing operation spent twice on the same
-            // element is a real cost that cannot be taken back.
-            if (signing_progress::is_signed($issueid, $elementid)) {
-                return self::refused(self::REASON_ALREADY_SIGNED);
             }
 
             $learner = \core_user::get_user((int) $issue->userid, '*', MUST_EXIST);
@@ -175,6 +179,14 @@ class signing_session {
             // Kept whatever state it is in: partial or complete, this is what the next
             // official signs. Whether the certificate is valid is read from the signature
             // rows, never from the presence of this file.
+            //
+            // The order of these two is deliberate and must not be swapped: the row is what
+            // lets the next official in, so writing it before the document is stored would
+            // let a successor read a base that predates its predecessor's signature. No
+            // transaction can cover the pair either, because one cannot span the call to
+            // BSrE. The residue of that is a stored file with no row if the insert fails -
+            // the certificate stays in the queue and is signed again from the stored base,
+            // which is the harmless direction to fail in.
             signed_store::store($context, $issueid, $filename, $signed);
             signature_log::record_signed($issueid, $element, $order, $documentid);
 

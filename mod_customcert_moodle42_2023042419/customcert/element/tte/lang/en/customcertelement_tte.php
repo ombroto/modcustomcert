@@ -88,6 +88,7 @@ $string['pluginname'] = 'TTE (electronic signature)';
 $string['previewcertificatealt'] = 'Certificate preview';
 $string['previewratelimited'] = 'This preview has been opened too many times in the last hour. Please wait a little and try again.';
 $string['previewplaceholder'] = 'TTE';
+$string['reason_signinginprogress'] = 'This certificate is being signed right now. Wait a moment and try again.';
 $string['redaksi'] = 'Redaksi';
 $string['redaksi_help'] = 'The introductory message shown to the signing official on the passphrase page, explaining what they are being asked to sign. Leave blank to show no message.';
 $string['privacy:metadata'] = 'The TTE plugin records which Moodle account signs each certificate element, whether that account has had a passphrase accepted by the signing service, and the link that account uses to reach its signing queue. The passphrase itself is never stored, in the database, the session or anywhere else.';

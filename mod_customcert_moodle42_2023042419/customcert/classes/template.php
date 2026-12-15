@@ -275,11 +275,20 @@ class template {
      *        what it renders is about to become the legally signed document and a
      *        watermark stamped on it now would be signed into it forever. $preview stays
      *        false so the TTE elements render for real instead of their placeholder.
+     *        Refused unless $return is true: these bytes may never be streamed out.
      * @return string|void Can return the PDF in string format if specified.
      */
     public function generate_pdf(bool $preview = false, ?int $userid = null, bool $return = false,
             bool $forsigning = false) {
         global $CFG, $DB, $USER;
+
+        // $forsigning is a bypass of the watermark guard, so it may only ever feed a
+        // caller that takes the bytes in hand. Streaming them would put the unwatermarked,
+        // unsigned document straight in front of a browser, which is the one thing the
+        // watermark exists to prevent.
+        if ($forsigning && !$return) {
+            throw new \coding_exception('generate_pdf() may only render for signing when the content is returned');
+        }
 
         if (empty($userid)) {
             $user = $USER;

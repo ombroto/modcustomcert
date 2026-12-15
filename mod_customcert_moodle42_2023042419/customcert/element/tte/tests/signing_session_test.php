@@ -29,6 +29,7 @@ use advanced_testcase;
 use stdClass;
 
 require_once(__DIR__ . '/fixtures/capturing_signing_session.php');
+require_once(__DIR__ . '/fixtures/lockless_signing_session.php');
 
 /**
  * Tests for signing one certificate and then forgetting the passphrase.
@@ -149,11 +150,36 @@ final class signing_session_test extends advanced_testcase {
     }
 
     /**
+     * Counts the watermark banners stamped into a rendered document.
+     *
+     * The banner is the only filled rectangle sitting on a page's bottom edge, and it is
+     * what watermark::apply() draws on every page; the page streams are deflated, so they
+     * are inflated here before being read. Looking for the banner text instead would not
+     * work: TCPDF subsets its fonts, so the words are glyph codes by the time they are in
+     * the file.
+     *
+     * @param string $pdfbytes a rendered PDF
+     * @return int how many banners it carries
+     */
+    protected function banner_count(string $pdfbytes): int {
+        $count = 0;
+        preg_match_all('/stream\r?\n(.*?)endstream/s', $pdfbytes, $matches);
+        foreach ($matches[1] as $stream) {
+            $plain = @gzuncompress(rtrim($stream, "\r\n"));
+            $count += preg_match_all('/^0\.000000 ([\d.]+) ([\d.]+) -\1 re f\b/m',
+                $plain === false ? $stream : $plain);
+        }
+
+        return $count;
+    }
+
+    /**
      * What the first official signs carries no PREVIEW watermark.
      *
-     * The learner's copy of the same unsigned certificate is stamped on every page, so
-     * the document sent for signing has to be the smaller of the two. Re-rendering is
-     * not byte-identical between calls - the timestamps differ - so size is the signal.
+     * The worst outcome available on this branch: a certificate signed with "BELUM
+     * DITANDATANGANI SECARA ELEKTRONIK" stamped across it, legally valid and permanently
+     * marked invalid. The learner's copy of the same unsigned certificate is the control -
+     * it must carry the banner that the signing copy must not.
      */
     public function test_the_document_sent_for_signing_is_not_watermarked(): void {
         $fixture = $this->build_issued_certificate();
@@ -162,7 +188,8 @@ final class signing_session_test extends advanced_testcase {
             $fixture->elementids[0], self::PASSPHRASE);
         $learnercopy = $fixture->template->generate_pdf(false, $fixture->learnerid, true);
 
-        $this->assertLessThan(strlen($learnercopy), strlen(capturing_signing_session::$calls[0]['content']));
+        $this->assertGreaterThan(0, $this->banner_count($learnercopy));
+        $this->assertSame(0, $this->banner_count(capturing_signing_session::$calls[0]['content']));
     }
 
     /**
@@ -326,44 +353,72 @@ final class signing_session_test extends advanced_testcase {
     }
 
     /**
-     * A certificate already being signed in another tab is refused, not signed again.
+     * A certificate already being signed by another request is refused, not signed again.
      *
      * Two requests that both got past the re-check would both call the service, and the
      * second would stack its signature onto the document it read before the first stored
      * its result - dropping a signature from a legally signed certificate with both rows
-     * saying signed. The lock is what makes that impossible.
+     * saying signed. The lock is what makes that impossible; this is what the plugin does
+     * when it cannot have it.
      */
     public function test_a_certificate_already_being_signed_is_refused(): void {
+        global $DB;
+
         $fixture = $this->build_issued_certificate();
 
-        $other = \core\lock\lock_config::get_lock_factory(signing_session::LOCK_TYPE)
-            ->get_lock($fixture->issueid . '_' . $fixture->elementids[0], 0);
-        $this->assertNotFalse($other);
-
-        $result = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+        $result = lockless_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
             $fixture->elementids[0], self::PASSPHRASE);
-        $other->release();
 
         $this->assertFalse($result->signed);
-        $this->assertSame('alreadysigned', $result->reason);
+        $this->assertFalse($result->complete);
+        // Its own code, not alreadysigned: the request holding the lock can still fail, and
+        // this is the one answer of the set that means try again rather than stop.
+        $this->assertSame('signinginprogress', $result->reason);
         $this->assertSame([], capturing_signing_session::$calls);
         $this->assertNull(signed_store::get($fixture->context, $fixture->issueid));
+        $this->assertSame(0, $DB->count_records(signature_log::TABLE, ['issueid' => $fixture->issueid]));
     }
 
     /**
-     * A failed signature releases the lock, so the official can try again at once.
+     * The refusal to sign without the lock has a string in every language pack.
+     */
+    public function test_the_in_progress_refusal_can_be_shown_to_the_official(): void {
+        $this->resetAfterTest();
+
+        $this->assertNotEmpty(get_string('reason_' . signing_session::REASON_SIGNING_IN_PROGRESS,
+            'customcertelement_tte'));
+    }
+
+    /**
+     * The lock is taken per certificate and element, and released however the request ends.
+     */
+    public function test_the_lock_is_taken_per_certificate_and_always_released(): void {
+        $fixture = $this->build_issued_certificate();
+        counting_lock_signing_session::reset_locks();
+
+        counting_lock_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertSame(1, counting_lock_signing_session::$taken);
+        $this->assertSame(1, counting_lock_signing_session::$released);
+        $this->assertSame([$fixture->issueid . '_' . $fixture->elementids[0]],
+            counting_lock_signing_session::$keys);
+    }
+
+    /**
+     * A failed signature releases the lock too, so the official can try again at once.
      */
     public function test_the_lock_is_released_after_a_failure(): void {
         $fixture = $this->build_issued_certificate();
-        capturing_signing_session::$throw = new \moodle_exception('signfailed', 'customcertelement_tte');
+        counting_lock_signing_session::reset_locks();
+        counting_lock_signing_session::$throw = new \moodle_exception('signfailed', 'customcertelement_tte');
 
-        capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+        $result = counting_lock_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
             $fixture->elementids[0], self::PASSPHRASE);
 
-        $again = \core\lock\lock_config::get_lock_factory(signing_session::LOCK_TYPE)
-            ->get_lock($fixture->issueid . '_' . $fixture->elementids[0], 0);
-        $this->assertNotFalse($again);
-        $again->release();
+        $this->assertFalse($result->signed);
+        $this->assertSame(1, counting_lock_signing_session::$taken);
+        $this->assertSame(1, counting_lock_signing_session::$released);
     }
 
     /**

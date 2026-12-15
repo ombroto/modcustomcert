@@ -92,6 +92,7 @@ $string['pluginname'] = 'TTE (tanda tangan elektronik)';
 $string['previewcertificatealt'] = 'Pratinjau sertifikat';
 $string['previewratelimited'] = 'Pratinjau ini terlalu sering dibuka dalam satu jam terakhir. Mohon tunggu sebentar lalu coba lagi.';
 $string['previewplaceholder'] = 'TTE';
+$string['reason_signinginprogress'] = 'Sertifikat ini sedang ditandatangani. Tunggu sebentar lalu coba lagi.';
 $string['redaksi'] = 'Redaksi';
 $string['redaksi_help'] = 'Pesan pengantar yang ditampilkan kepada pejabat penanda tangan pada halaman passphrase, yang menjelaskan apa yang diminta untuk ditandatangani. Kosongkan bila tidak ingin menampilkan pesan apa pun.';
 $string['privacy:metadata'] = 'Plugin TTE mencatat akun Moodle mana yang menandatangani setiap elemen sertifikat, apakah akun tersebut pernah memiliki passphrase yang diterima layanan penandatanganan, dan tautan yang dipakai akun itu untuk menuju antrean penandatanganannya. Passphrase-nya sendiri tidak pernah disimpan, baik di basis data, sesi, maupun di tempat lain.';
