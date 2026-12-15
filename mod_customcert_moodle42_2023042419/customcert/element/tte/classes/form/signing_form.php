@@ -1,0 +1,68 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * The form that opens a signing session.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte\form;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->libdir . '/formslib.php');
+
+/**
+ * The form that opens a signing session.
+ *
+ * The official types their passphrase here once. It is posted to the page, checked
+ * against the signing service, handed to the browser loop in memory and then gone:
+ * nothing on this form remembers it, and nothing on the page writes it back out as a
+ * value a browser would offer to save.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class signing_form extends \moodleform {
+
+    /**
+     * Form definition.
+     */
+    public function definition() {
+        $mform = $this->_form;
+
+        // The passphrase belongs to the official's electronic certificate and has no
+        // business being kept by a browser. Core rewrites 'off' to 'new-password' on the
+        // field below, but leaves the form element itself alone.
+        $mform->updateAttributes(['autocomplete' => 'off']);
+
+        // Carried through the post so the official lands back on the activity they were
+        // filtering by, rather than on the whole queue.
+        $mform->addElement('hidden', 'customcertid');
+        $mform->setType('customcertid', PARAM_INT);
+
+        $mform->addElement('passwordunmask', 'passphrase',
+            get_string('passphrase', 'customcertelement_tte'),
+            ['autocomplete' => 'off']);
+        $mform->setType('passphrase', PARAM_RAW);
+        $mform->addRule('passphrase', get_string('required'), 'required', null, 'client');
+
+        $this->add_action_buttons(false, get_string('signingstart', 'customcertelement_tte'));
+    }
+}

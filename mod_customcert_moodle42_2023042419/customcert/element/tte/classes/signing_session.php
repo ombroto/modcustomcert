@@ -203,6 +203,26 @@ class signing_session {
     }
 
     /**
+     * Whether this site may carry a signing passphrase at all.
+     *
+     * Every request of the browser loop puts the passphrase in its body, so plain HTTP
+     * would hand it to anyone watching the network - and unlike the service connection,
+     * which an administrator can at least notice in the settings, this one is between
+     * the official's own browser and this site. The page and the endpoint ask this same
+     * question, so the two entry points to the signing path cannot drift apart.
+     *
+     * The developer-debug escape is for a local site on http://localhost, where there is
+     * no network to watch; a production site never has debugdeveloper on.
+     *
+     * @return bool
+     */
+    public static function transport_is_secure(): bool {
+        global $CFG;
+
+        return strpos($CFG->wwwroot, 'https://') === 0 || !empty($CFG->debugdeveloper);
+    }
+
+    /**
      * Takes the lock that lets one request at a time sign one element of one issue.
      *
      * Core's lock API rather than anything this plugin keeps: no cache, no session flag
