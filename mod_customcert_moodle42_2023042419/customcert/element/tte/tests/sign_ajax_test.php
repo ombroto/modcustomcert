@@ -333,4 +333,30 @@ final class sign_ajax_test extends advanced_testcase {
         $this->assertLessThan($sign, $close, 'the lock must not be held across a signature');
         $this->assertLessThan($verify, $close, 'nor across a verification');
     }
+
+    /**
+     * The browser loop verifies per element, and the shipped build is what src says.
+     *
+     * The loop itself cannot be exercised from here - it is a browser module, and this
+     * suite has no way to run one. What can be asserted is the two things a later edit
+     * most easily gets wrong: that verification is no longer keyed to the first item of
+     * the queue, which stranded an official holding elements under two NIKs; and that
+     * amd/build is still a byte-for-byte copy of amd/src, because on this plugin it is a
+     * plain copy and a src-only edit would ship nothing at all.
+     */
+    public function test_the_browser_loop_verifies_per_element_and_the_build_matches(): void {
+        $src = __DIR__ . '/../amd/src/signing_session.js';
+        $build = __DIR__ . '/../amd/build/signing_session.min.js';
+
+        $this->assertFileExists($src);
+        $this->assertFileExists($build);
+        $this->assertSame(md5_file($src), md5_file($build),
+            'amd/build must be a byte-for-byte copy of amd/src');
+
+        $code = file_get_contents($src);
+        $this->assertStringNotContainsString('config.items[0].elementid', $code,
+            'verification must not be keyed to the first item of the queue');
+        $this->assertStringContainsString('verdicts[item.elementid]', $code,
+            'the loop must carry a verdict for each element');
+    }
 }

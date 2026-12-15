@@ -159,10 +159,14 @@ define([], function() {
              * Walks the queue, one certificate per request, and then forgets everything.
              *
              * @param {String} accepted the passphrase the service has just accepted
+             * @param {Object} proved what the service has said about each element so far:
+             *                 true where it accepted the passphrase, otherwise the message
+             *                 to show for every certificate of that element
              */
-            var runQueue = function(accepted) {
+            var runQueue = function(accepted, proved) {
                 // The one copy of it from here on; the caller drops its own.
                 var passphrase = accepted;
+                var verdicts = proved;
                 var queue = config.items.slice();
                 var total = queue.length;
                 var attempts = {};
@@ -224,6 +228,46 @@ define([], function() {
                     }
 
                     var item = queue[0];
+
+                    // Proved per element, not once for the whole run. An official can hold
+                    // elements under two different NIKs - a typo in one of them is enough -
+                    // and the queue then mixes elements the service has accepted this
+                    // passphrase for with elements it has not. Verifying only the first
+                    // item's element meant every certificate of every other element came
+                    // back refused, one line per learner, with no way out but filtering the
+                    // page until the other element happened to be first.
+                    if (verdicts[item.elementid] === undefined) {
+                        say(config.strings.verifying);
+                        post({elementid: item.elementid, action: 'verify'}, passphrase)
+                            .then(function(answer) {
+                                // Remembered either way, so one element is asked about once
+                                // however many certificates of it are in the queue - each
+                                // refused answer spends one of that element's attempts.
+                                verdicts[item.elementid] = (answer && answer.verified)
+                                    ? true
+                                    : (answer && answer.message
+                                        ? answer.message
+                                        : config.strings.networkfailed);
+                                next();
+                            }).catch(function() {
+                                verdicts[item.elementid] = config.strings.networkfailed;
+                                next();
+                            });
+                        return;
+                    }
+
+                    if (verdicts[item.elementid] !== true) {
+                        // The service will not accept this passphrase for this element, so
+                        // its certificates are not tried one by one: that is the behaviour
+                        // this replaces, and every try would have spent an attempt.
+                        queue.shift();
+                        failed++;
+                        note(item, verdicts[item.elementid]);
+                        render();
+                        next();
+                        return;
+                    }
+
                     post({issueid: item.issueid, elementid: item.elementid, action: 'sign'}, passphrase)
                         .then(function(result) {
                             if (result && result.signed) {
@@ -305,30 +349,73 @@ define([], function() {
                 running = true;
                 say(config.strings.verifying);
 
-                // Checked once, before the loop: a passphrase the service will turn down
-                // must not be tried against three hundred certificates, because each try
-                // spends one of the attempts this official's link has left.
-                post({elementid: config.items[0].elementid, action: 'verify'}, passphrase)
-                    .then(function(answer) {
-                        if (!answer || !answer.verified) {
-                            // Still the official's to correct: the field comes back and
-                            // this copy is dropped.
-                            passphrase = null;
-                            running = false;
-                            say(answer && answer.message ? answer.message : config.strings.networkfailed);
-                            return;
-                        }
+                // Checked before the loop: a passphrase the service will turn down must
+                // not be tried against three hundred certificates, because each try spends
+                // one of the attempts this official's link has left.
+                //
+                // Asked of the queue's elements in turn rather than of whichever element
+                // happens to be first in it. An official can hold elements under two
+                // different NIKs - one typo is enough - and the service answers about a
+                // NIK, so a single answer is not an answer about the queue. Keyed to the
+                // first item, a passphrase correct for the second element stopped the
+                // session dead, and the only way out was to filter the page until that
+                // element became item 0, which nothing told the official to do.
+                //
+                // It stops at the first element the service accepts: the rest are proved by
+                // the loop as it reaches them, so an element the official never gets to
+                // does not spend one of its attempts here.
+                var elements = [];
+                config.items.forEach(function(item) {
+                    if (elements.indexOf(item.elementid) === -1) {
+                        elements.push(item.elementid);
+                    }
+                });
 
-                        // No second submit for a session that is already running.
-                        form.style.display = 'none';
-                        say(config.strings.verified);
-                        runQueue(passphrase);
-                        passphrase = null;
-                    }).catch(function() {
+                // What the service has said so far, element by element. Verdicts only -
+                // never the passphrase, which stays in the closure variable above.
+                var proved = {};
+
+                /**
+                 * Asks about one element, and about the next one if this one is refused.
+                 *
+                 * @param {Number} index which element of the queue to ask about
+                 */
+                var prove = function(index) {
+                    if (index >= elements.length) {
+                        // Not one element of this queue accepted it, so it is still the
+                        // official's to correct: the field comes back and this copy goes.
+                        var last = proved[elements[elements.length - 1]];
                         passphrase = null;
                         running = false;
-                        say(config.strings.networkfailed);
-                    });
+                        say(typeof last === 'string' ? last : config.strings.networkfailed);
+                        return;
+                    }
+
+                    var elementid = elements[index];
+                    post({elementid: elementid, action: 'verify'}, passphrase)
+                        .then(function(answer) {
+                            if (answer && answer.verified) {
+                                proved[elementid] = true;
+
+                                // No second submit for a session that is already running.
+                                form.style.display = 'none';
+                                say(config.strings.verified);
+                                runQueue(passphrase, proved);
+                                passphrase = null;
+                                return;
+                            }
+
+                            proved[elementid] = (answer && answer.message)
+                                ? answer.message
+                                : config.strings.networkfailed;
+                            prove(index + 1);
+                        }).catch(function() {
+                            proved[elementid] = config.strings.networkfailed;
+                            prove(index + 1);
+                        });
+                };
+
+                prove(0);
             };
 
             form.addEventListener('submit', function(event) {
