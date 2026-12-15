@@ -25,6 +25,8 @@ namespace customcertelement_tte;
 
 use advanced_testcase;
 
+require_once(__DIR__ . '/fixtures/answering_signing_request.php');
+
 /**
  * Tests for who may open a TTE passphrase link.
  *
@@ -142,6 +144,120 @@ class signer_access_test extends advanced_testcase {
         $this->assertNull(signer_store::set_signer_user(42, (int) $first->id));
         $this->assertEquals((int) $first->id, signer_store::set_signer_user(42, (int) $second->id));
         $this->assertEquals((int) $second->id, signer_store::get_signer_userid(42));
+    }
+
+    /**
+     * Builds the one element a token link names, bound to an official.
+     *
+     * Enough of a world for the verification to run against: the element row verify()
+     * reads the NIK out of, the signer row, and the account bound to it.
+     *
+     * @param string $nik the NIK on the element
+     * @return \stdClass elementid, official and the signer row
+     */
+    protected function build_bound_element(string $nik = '3175000000000001'): \stdClass {
+        global $DB;
+
+        $official = $this->getDataGenerator()->create_user();
+        $elementid = (int) $DB->insert_record('customcert_elements', (object) [
+            'pageid' => 1,
+            'name' => 'TTE',
+            'element' => 'tte',
+            'data' => json_encode(['nik' => $nik, 'tampilan' => 'visible', 'height' => 30]),
+            'posx' => 0,
+            'posy' => 0,
+            'width' => 30,
+            'refpoint' => 0,
+            'alignment' => 'L',
+            'sequence' => 1,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        signer_store::ensure_row($elementid);
+        signer_store::set_signer_user($elementid, (int) $official->id);
+        answering_signing_request::reset();
+
+        return (object) [
+            'elementid' => $elementid,
+            'official' => (int) $official->id,
+            'signer' => signer_store::get_by_element($elementid),
+        ];
+    }
+
+    /**
+     * A passphrase the service accepted is written nowhere on the signer row.
+     *
+     * The verification is the real one - the binding check, the rows it marks and what
+     * it records are all signing_request's own; only the call to the service is answered
+     * locally. So the passphrase really does pass through the code this asserts about,
+     * which is what stops the assertion passing because nothing was ever typed.
+     */
+    public function test_a_verified_passphrase_is_not_written_anywhere(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $fixture = $this->build_bound_element();
+        $secret = 'RAHASIA123';
+
+        $answer = answering_signing_request::verify($fixture->official, $fixture->elementid, $secret);
+
+        // The passphrase reached the thing that checks it, so the sweep below is
+        // looking for something that was genuinely in this process's hands.
+        $this->assertTrue($answer['verified']);
+        $this->assertEquals($secret, answering_signing_request::$calls[0]['passphrase']);
+
+        $reloaded = $DB->get_record(signer_store::TABLE, ['id' => $fixture->signer->id], '*', MUST_EXIST);
+        $this->assertEquals(signer_store::STATUS_VERIFIED, $reloaded->status);
+        foreach ((array) $reloaded as $field => $value) {
+            $this->assertStringNotContainsString($secret, (string) $value, $field);
+        }
+    }
+
+    /**
+     * The link still works after the passphrase has been accepted.
+     *
+     * It is now how the official reaches their signing queue, so killing it the moment
+     * they first proved who they were would lock them out of the thing verifying was
+     * for - and they must be able to come back tomorrow and type it again.
+     */
+    public function test_the_token_survives_verification(): void {
+        $this->resetAfterTest();
+
+        $fixture = $this->build_bound_element();
+        $token = $fixture->signer->token;
+
+        $this->assertTrue(answering_signing_request::verify($fixture->official,
+            $fixture->elementid, 'RAHASIA123')['verified']);
+
+        $reloaded = signer_store::get_by_element($fixture->elementid);
+        $this->assertEquals($token, $reloaded->token);
+        $this->assertTrue(signer_store::token_is_live($reloaded));
+        $this->assertNotNull(signer_store::get_by_token($token));
+    }
+
+    /**
+     * The page the token link leads to is the signing session, and it collects nothing.
+     *
+     * A structural check, because the page is a script: what it guards is that the
+     * rework is not quietly undone by a later edit that puts a server-side verify branch
+     * back. A page that read a posted passphrase would be a page whose response could
+     * contain one.
+     */
+    public function test_the_token_page_never_handles_a_passphrase_itself(): void {
+        $source = file_get_contents(__DIR__ . '/../passphrase.php');
+
+        $this->assertStringContainsString('signing_loop::config', $source,
+            'the token link must start the same browser loop sign.php does');
+        $this->assertStringContainsString('transport_is_secure', $source,
+            'and refuse to collect anything over plain http');
+        $this->assertStringNotContainsString('verify_passphrase', $source,
+            'the passphrase must not be checked by this page');
+        $this->assertStringNotContainsString('$data->passphrase', $source,
+            'nor read off a post');
+        $this->assertStringNotContainsString('passphrase_form', $source,
+            'the form that posted one to the server is gone');
     }
 
     /**
