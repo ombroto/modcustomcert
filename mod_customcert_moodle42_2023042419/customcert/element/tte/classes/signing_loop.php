@@ -1,0 +1,102 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Builds what the browser loop needs to walk a signing queue.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace customcertelement_tte;
+
+/**
+ * Builds what the browser loop needs to walk a signing queue.
+ *
+ * Two pages start the same loop - the central signing session across every activity,
+ * and the token link into one element's queue - so the argument that loop is given is
+ * built in one place. Two copies of it would be two chances for one page to hand the
+ * module something the other does not, and the first thing either copy would drift on
+ * is the list of refusal codes that have messages.
+ *
+ * There is deliberately no passphrase in what this returns. The module reads that from
+ * the field the official typed it into; a server that put it in here would be echoing a
+ * secret back out in a response body, where the page source, an extension with DOM
+ * access and any proxied copy of the response can all read it. Nothing on this class
+ * takes a passphrase as an argument, which is what makes that impossible rather than
+ * merely absent.
+ *
+ * @package    customcertelement_tte
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class signing_loop {
+
+    /**
+     * Builds the module's init argument for a queue.
+     *
+     * @param array $items the queue, as signing_queue::items_for_user() returned it
+     * @return array the module's init argument
+     */
+    public static function config(array $items): array {
+        $reasons = [];
+        foreach ([
+            signing_session::REASON_NOT_BOUND,
+            signing_session::REASON_ALREADY_SIGNED,
+            signing_session::REASON_PREDECESSOR_UNSIGNED,
+            signing_session::REASON_NOT_VERIFIED,
+            signing_session::REASON_NO_PARTIAL,
+            signing_session::REASON_NOT_SIGNABLE,
+            signing_session::REASON_SIGNING_IN_PROGRESS,
+        ] as $code) {
+            $reasons[$code] = get_string('reason_' . $code, 'customcertelement_tte');
+        }
+
+        $queue = [];
+        foreach ($items as $item) {
+            $queue[] = [
+                'issueid' => (int) $item->issueid,
+                'elementid' => (int) $item->elementid,
+                'learnername' => (string) $item->learnername,
+            ];
+        }
+
+        return [
+            'endpoint' => (new \moodle_url('/mod/customcert/element/tte/sign_ajax.php'))->out(false),
+            'sesskey' => sesskey(),
+            'items' => $queue,
+            'formid' => form\signing_form::FORM_ID,
+            'inputid' => form\signing_form::INPUT_ID,
+            'submitid' => form\signing_form::SUBMIT_ID,
+            'retryreason' => signing_session::REASON_SIGNING_IN_PROGRESS,
+            'reasons' => $reasons,
+            'strings' => [
+                // The numbers are filled in by the loop, so the placeholders travel as
+                // tokens rather than as values.
+                'progress' => get_string('signingprogress', 'customcertelement_tte',
+                    (object) ['done' => '{done}', 'total' => '{total}']),
+                'summary' => get_string('signingsummary', 'customcertelement_tte',
+                    (object) ['signed' => '{signed}', 'failed' => '{failed}', 'pending' => '{pending}']),
+                'itemfailed' => get_string('signingitemfailed', 'customcertelement_tte',
+                    (object) ['learnername' => '{learnername}', 'reason' => '{reason}']),
+                'done' => get_string('signingdone', 'customcertelement_tte'),
+                'waiting' => get_string('signingwaiting', 'customcertelement_tte'),
+                'networkfailed' => get_string('signingnetworkfailed', 'customcertelement_tte'),
+                'verifying' => get_string('signingverifying', 'customcertelement_tte'),
+                'verified' => get_string('signingverified', 'customcertelement_tte'),
+            ],
+        ];
+    }
+}
