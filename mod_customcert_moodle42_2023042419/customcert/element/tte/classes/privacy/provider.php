@@ -30,6 +30,7 @@ use core_privacy\local\request\contextlist;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use customcertelement_tte\signature_log;
 use customcertelement_tte\signed_store;
 use customcertelement_tte\signer_store;
 use customcertelement_tte\task\notify_signers;
@@ -91,6 +92,35 @@ class provider implements
             'timeverified' => 'privacy:metadata:signer:timeverified',
             'timemodified' => 'privacy:metadata:signer:timemodified',
         ], 'privacy:metadata:signer');
+
+        // One row per signature attempt on an issued certificate. It names the official
+        // by NIK - a national identity number - and names the learner's certificate
+        // through issueid, so it is personal data of both and has to be declared.
+        //
+        // Declared but NOT deleted on erasure, deliberately, and this is not an omission
+        // to tidy up later:
+        //
+        // 1. These rows are what signing_progress::is_complete() counts. Deleting them
+        //    turns a validly signed certificate back into an incomplete one - the learner's
+        //    copy is re-watermarked "BELUM DITANDATANGANI SECARA ELEKTRONIK" and their
+        //    email is held again, for a certificate that was properly signed.
+        // 2. A record attesting that a legal document was validly signed plausibly carries
+        //    a retention obligation that outlives an erasure request. Whether it does is a
+        //    lawful-basis question for whoever runs the site, not one to settle in code.
+        //
+        // So do not add a delete here, and do not call signature_log::delete_for_issue()
+        // from any privacy path, without that decision being taken first.
+        $collection->add_database_table(signature_log::TABLE, [
+            'issueid' => 'privacy:metadata:signature:issueid',
+            'elementid' => 'privacy:metadata:signature:elementid',
+            'nik' => 'privacy:metadata:signature:nik',
+            'tampilan' => 'privacy:metadata:signature:tampilan',
+            'signorder' => 'privacy:metadata:signature:signorder',
+            'status' => 'privacy:metadata:signature:status',
+            'documentid' => 'privacy:metadata:signature:documentid',
+            'reason' => 'privacy:metadata:signature:reason',
+            'timecreated' => 'privacy:metadata:signature:timecreated',
+        ], 'privacy:metadata:signature');
 
         // The certificate as it has been signed so far, kept per issued certificate
         // under this plugin's own component. Partial or complete, it is a document

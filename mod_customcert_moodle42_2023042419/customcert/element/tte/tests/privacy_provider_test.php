@@ -179,8 +179,8 @@ class privacy_provider_test extends advanced_testcase {
 
         $this->resetAfterTest();
 
-        $columns = $DB->get_columns(signer_store::TABLE);
-        $tables = 0;
+        $expected = [signer_store::TABLE, signature_log::TABLE];
+        $seen = [];
 
         // Only the database tables: a user_preference item answers null to
         // get_privacy_fields(), so walking every item and calling array_keys() on the
@@ -189,14 +189,19 @@ class privacy_provider_test extends advanced_testcase {
             if (!$item instanceof database_table) {
                 continue;
             }
-            $tables++;
-            $this->assertSame(signer_store::TABLE, $item->get_name());
+            $seen[] = $item->get_name();
+            $this->assertContains($item->get_name(), $expected);
+            $columns = $DB->get_columns($item->get_name());
+            $this->assertNotEmpty($columns, $item->get_name() . ' is described but does not exist');
             foreach (array_keys($item->get_privacy_fields()) as $field) {
-                $this->assertArrayHasKey($field, $columns, $field . ' is described but does not exist');
+                $this->assertArrayHasKey($field, $columns,
+                    $item->get_name() . '.' . $field . ' is described but does not exist');
             }
         }
 
-        $this->assertSame(1, $tables, 'a table was declared that this test does not know about');
+        sort($seen);
+        sort($expected);
+        $this->assertSame($expected, $seen, 'a table was declared that this test does not know about');
     }
 
     /**
