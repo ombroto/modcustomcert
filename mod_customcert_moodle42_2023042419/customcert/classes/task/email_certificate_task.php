@@ -21,6 +21,25 @@
  * @copyright  2017 Mark Nelson <markn@moodle.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
+// ---------------------------------------------------------------------------------
+// TTE DEPLOYMENT WARNING - this file is not stock mod_customcert.
+//
+// It refuses to send, and refuses to set emailed, while a certificate carrying
+// a TTE element is not completely signed. This is the backstop: cron can still
+// reach this task directly, so the check in its caller is not enough on its own.
+//
+// Upgrading mod_customcert overwrites this file and silently restores the unheld
+// email: learners then receive, and are marked emailed = 1 for, a PDF watermarked
+// "BELUM DITANDATANGANI SECARA ELEKTRONIK - DOKUMEN INI BUKAN SERTIFIKAT SAH", with
+// no error anywhere and nothing left to correct it. The other two files changed for
+// the same reason are:
+//
+//   - classes/task/issue_certificates_task.php
+//   - classes/template.php
+//
+// See DEPLOY-TTE.md in the plugin root before upgrading.
+// ---------------------------------------------------------------------------------
+
 namespace mod_customcert\task;
 
 use mod_customcert\helper;

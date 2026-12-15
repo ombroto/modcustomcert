@@ -22,6 +22,26 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+// ---------------------------------------------------------------------------------
+// TTE DEPLOYMENT WARNING - this file is not stock mod_customcert.
+//
+// get_signed_certificate() serves the stored, fully signed PDF when there is
+// one and a watermarked PREVIEW when there is not. It no longer calls the signing
+// service on a learner's behalf - BSrE forbids storing the passphrase that would
+// take, so only an official can trigger a signature now.
+//
+// Upgrading mod_customcert overwrites this file and silently restores the unheld
+// email: learners then receive, and are marked emailed = 1 for, a PDF watermarked
+// "BELUM DITANDATANGANI SECARA ELEKTRONIK - DOKUMEN INI BUKAN SERTIFIKAT SAH", with
+// no error anywhere and nothing left to correct it. The other two files changed for
+// the same reason are:
+//
+//   - classes/task/email_certificate_task.php
+//   - classes/task/issue_certificates_task.php
+//
+// See DEPLOY-TTE.md in the plugin root before upgrading.
+// ---------------------------------------------------------------------------------
+
 namespace mod_customcert;
 
 /**

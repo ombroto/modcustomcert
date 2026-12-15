@@ -21,6 +21,25 @@
  * @copyright  2024 Oscar Nadjar <oscar.nadjar@moodle.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
+// ---------------------------------------------------------------------------------
+// TTE DEPLOYMENT WARNING - this file is not stock mod_customcert.
+//
+// It does not queue the certificate mail when the issue is created if the
+// template carries a TTE element. That mail is queued later, by the signing
+// session, the moment the last official signs.
+//
+// Upgrading mod_customcert overwrites this file and silently restores the unheld
+// email: learners then receive, and are marked emailed = 1 for, a PDF watermarked
+// "BELUM DITANDATANGANI SECARA ELEKTRONIK - DOKUMEN INI BUKAN SERTIFIKAT SAH", with
+// no error anywhere and nothing left to correct it. The other two files changed for
+// the same reason are:
+//
+//   - classes/task/email_certificate_task.php
+//   - classes/template.php
+//
+// See DEPLOY-TTE.md in the plugin root before upgrading.
+// ---------------------------------------------------------------------------------
+
 namespace mod_customcert\task;
 
 /**
