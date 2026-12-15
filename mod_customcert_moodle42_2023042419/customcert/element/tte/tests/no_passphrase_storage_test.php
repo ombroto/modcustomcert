@@ -97,16 +97,18 @@ class no_passphrase_storage_test extends advanced_testcase {
     }
 
     /**
-     * Verifying writes a status and a timestamp, and has no passphrase to write.
+     * Verifying writes a status and a timestamp, and nothing else at all.
      *
-     * This checks the shape of what verifying leaves behind; it is NOT a guard on the
-     * session or the cache. No passphrase passes through this test, so a code path
-     * that stashed one in $SESSION or in MUC would not be caught here. That guard is
+     * This checks the shape of what verifying leaves behind, and only that. It used to
+     * carry $SESSION and cache assertions as well; they searched for a secret no test
+     * here ever typed, so they could not fire, and a guard that cannot fire is worse
+     * than none - the next person reading this file for assurance counts it as one.
+     * They are gone. The real sweep is
      * test_a_whole_verify_and_sign_leaves_the_passphrase_nowhere below, which is the
      * only test in this plugin with a passphrase in its hands.
      */
     public function test_verifying_leaves_behind_only_a_status_and_a_timestamp(): void {
-        global $DB, $SESSION;
+        global $DB;
 
         $this->resetAfterTest();
 
@@ -117,23 +119,18 @@ class no_passphrase_storage_test extends advanced_testcase {
         // impossible rather than merely absent from this call.
         signer_store::mark_verified($record->id);
 
+        // Asserted positively, because "no passphrase here" is not something this test
+        // can honestly claim - it never typed one. What it can say is exactly which
+        // columns verifying touches, so a column that started holding something new
+        // would have to be added here before this passes again.
         $reloaded = $DB->get_record(signer_store::TABLE, ['id' => $record->id]);
-        foreach ((array) $reloaded as $field => $value) {
-            $this->assertStringNotContainsString(self::SECRET, (string) $value, $field);
-        }
-
-        // Tripwires, not guards: nothing here puts a passphrase into the session or the
-        // cache, so these pass vacuously. The sweep that does not is the end-to-end test
-        // below; these are kept only because they cost nothing to keep.
-        foreach ((array) $SESSION as $property => $value) {
-            $this->assertStringNotContainsString(self::SECRET, json_encode($value), $property);
-        }
-
-        foreach (['previewrate', 'lookuprate'] as $cachename) {
-            $cache = cache::make('customcertelement_tte', $cachename);
-            $this->assertStringNotContainsString(self::SECRET, json_encode($cache->get($record->id)), $cachename);
-            $this->assertStringNotContainsString(self::SECRET, json_encode($cache->get((string) $record->id)), $cachename);
-        }
+        $this->assertEquals(signer_store::STATUS_VERIFIED, $reloaded->status);
+        $this->assertNotEmpty($reloaded->timeverified);
+        $this->assertEquals(0, (int) $reloaded->attempts);
+        $this->assertNull($reloaded->lastfailure);
+        $this->assertEquals(['id', 'elementid', 'userid', 'status', 'token', 'tokenexpiry',
+            'attempts', 'lastfailure', 'timeverified', 'timecreated', 'timemodified'],
+            array_keys((array) $reloaded), 'a new column on this table needs a new sweep');
     }
 
     /**
@@ -245,12 +242,39 @@ class no_passphrase_storage_test extends advanced_testcase {
     }
 
     /**
+     * Renders anything a store handed back as text that can be searched.
+     *
+     * json_encode() returns false on invalid UTF-8, and (string) false is the empty
+     * string - which contains no needle, so a row of non-UTF-8 bytes would have been
+     * waved through by a sweep that trusted it. That is precisely the shape this test
+     * exists to catch: a sweep that passes while a copy survives. Invalid bytes are
+     * substituted rather than refused, and serialize() is appended because the
+     * substitution itself destroys the bytes it replaces - a passphrase mangled by
+     * JSON_INVALID_UTF8_SUBSTITUTE would still be intact in the serialised form.
+     *
+     * @param mixed $value whatever was read out of a store
+     * @return string
+     */
+    protected function searchable($value): string {
+        $json = json_encode($value, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+
+        return ($json === false ? '' : $json) . '|' . serialize($value);
+    }
+
+    /**
      * Fails if a haystack holds the passphrase in any form.
      *
-     * @param string $haystack whatever was read out of a store
+     * @param mixed $value whatever was read out of a store
      * @param string $where what is being swept, for the failure message
      */
-    protected function assert_free_of_the_passphrase(string $haystack, string $where): void {
+    protected function assert_free_of_the_passphrase($value, string $where): void {
+        $haystack = is_string($value) ? $value . '|' . $this->searchable($value) : $this->searchable($value);
+
+        // No "the haystack is not empty" assertion here on purpose: serialize() never
+        // returns an empty string, so such an assertion could not fire, and this file
+        // has just had one set of un-fireable guards removed for exactly that reason.
+        // What makes the haystack trustworthy is that serialize() cannot lose bytes,
+        // not an assertion about its length.
         foreach ($this->needles(self::TYPED) as $needle) {
             $this->assertStringNotContainsString($needle, $haystack, $where);
         }
@@ -300,16 +324,16 @@ class no_passphrase_storage_test extends advanced_testcase {
         // 1. The database, all of it. The signer row is only the obvious place.
         foreach ($DB->get_tables() as $table) {
             foreach ($DB->get_records($table) as $row) {
-                $this->assert_free_of_the_passphrase((string) json_encode($row), 'table ' . $table);
+                $this->assert_free_of_the_passphrase($row, 'table ' . $table);
             }
         }
 
         // 2. The session, which the rule names explicitly.
         foreach ((array) $SESSION as $property => $value) {
-            $this->assert_free_of_the_passphrase((string) json_encode($value), '$SESSION->' . $property);
+            $this->assert_free_of_the_passphrase($value, '$SESSION->' . $property);
         }
         foreach ((array) $USER as $property => $value) {
-            $this->assert_free_of_the_passphrase((string) json_encode($value), '$USER->' . $property);
+            $this->assert_free_of_the_passphrase($value, '$USER->' . $property);
         }
 
         // 3. MUC, which the rule names too. Every cache this plugin defines, probed on
@@ -319,9 +343,8 @@ class no_passphrase_storage_test extends advanced_testcase {
         foreach (array_keys($caches) as $cachename) {
             $cache = cache::make('customcertelement_tte', $cachename);
             foreach ([$fixture->elementid, $fixture->official, $fixture->issueid] as $key) {
-                $this->assert_free_of_the_passphrase((string) json_encode($cache->get($key)), $cachename);
-                $this->assert_free_of_the_passphrase((string) json_encode($cache->get((string) $key)),
-                    $cachename);
+                $this->assert_free_of_the_passphrase($cache->get($key), $cachename);
+                $this->assert_free_of_the_passphrase($cache->get((string) $key), $cachename);
             }
         }
 
@@ -359,6 +382,35 @@ class no_passphrase_storage_test extends advanced_testcase {
     }
 
     /**
+     * Returns a file's code with every comment removed.
+     *
+     * The guard below matches text, and text cannot tell prose from code. Its first
+     * version asserted that '$SESSION' did not appear in the source at all, and
+     * passphrase.php contains the words "Setting $SESSION->wantsurl here" in a comment
+     * explaining why it does not do that - so the guard was red on a clean checkout,
+     * and a compliance guard that cries wolf on a clean checkout is a guard somebody
+     * deletes. Rewording the comment would only have postponed it until the next one.
+     *
+     * @param string $path the file to read
+     * @return string the code, with no comments in it
+     */
+    protected function code_only(string $path): string {
+        $code = '';
+        foreach (token_get_all(file_get_contents($path)) as $token) {
+            if (is_array($token)) {
+                if ($token[0] === T_COMMENT || $token[0] === T_DOC_COMMENT) {
+                    continue;
+                }
+                $code .= $token[1];
+            } else {
+                $code .= $token;
+            }
+        }
+
+        return $code;
+    }
+
+    /**
      * Nothing on the signing path reaches for a cache or the session at all.
      *
      * The sweep above can only look at keys it can name. This closes the gap from the
@@ -366,6 +418,11 @@ class no_passphrase_storage_test extends advanced_testcase {
      * anything, so there is no store for a later edit to put one in. The two rate
      * counters are the exception the spec names, and they are keyed by token and
      * account and hold a count.
+     *
+     * The list includes the two files that actually hold the passphrase as a value -
+     * api_client, which is the HTTP boundary, and element, whose get_signer_info() puts
+     * it in the payload. Leaving the boundary out would have defeated the point: those
+     * are the files with something to stash.
      */
     public function test_nothing_on_the_signing_path_touches_a_cache_or_the_session(): void {
         $root = __DIR__ . '/..';
@@ -378,17 +435,40 @@ class no_passphrase_storage_test extends advanced_testcase {
             '/classes/signing_loop.php',
             '/classes/signer_store.php',
             '/classes/form/signing_form.php',
+            '/classes/api_client.php',
+            '/classes/element.php',
         ];
 
         foreach ($onpath as $relative) {
-            $source = file_get_contents($root . $relative);
+            // Comments stripped first, so what is asserted about is code.
+            $code = $this->code_only($root . $relative);
 
-            $this->assertDoesNotMatchRegularExpression('/cache::make|cache_helper|get_cache/', $source,
+            $this->assertDoesNotMatchRegularExpression('/cache::make|cache_helper|get_cache/', $code,
                 $relative . ' must not keep anything in MUC');
-            $this->assertStringNotContainsString('$SESSION', $source,
+            $this->assertDoesNotMatchRegularExpression('/\$SESSION\s*(->|\[)/', $code,
                 $relative . ' must not keep anything in the session');
-            $this->assertDoesNotMatchRegularExpression('/error_log\(|mtrace\(/', $source,
+            $this->assertDoesNotMatchRegularExpression('/error_log\(|mtrace\(/', $code,
                 $relative . ' must not write to a log of its own');
         }
+
+        // The guard above is only worth having if it can fail, and the comment-stripping
+        // is the part a later edit is most likely to break quietly. The control is a
+        // real file of this module's that really does write to the session - nothing
+        // written here, and nothing appended to it, because a pattern matched against a
+        // literal this test supplied would only prove the literal was supplied.
+        $control = $root . '/../../classes/output/mobile.php';
+        $this->assertMatchesRegularExpression('/\$SESSION\s*(->|\[)/',
+            $this->code_only($control), 'the pattern must match a real use of the session');
+
+        // And the other way: the comment in passphrase.php that explains why the page
+        // does NOT set $SESSION->wantsurl must not be mistaken for a use of it. The
+        // second assertion is what stops the first from passing because the comment was
+        // quietly reworded away.
+        $this->assertDoesNotMatchRegularExpression('/\$SESSION\s*(->|\[)/',
+            $this->code_only($root . '/passphrase.php'),
+            'a comment mentioning the session is prose, not code');
+        $this->assertStringContainsString('$SESSION->wantsurl',
+            file_get_contents($root . '/passphrase.php'),
+            'the prose is still there, so the assertion above is not vacuous');
     }
 }
