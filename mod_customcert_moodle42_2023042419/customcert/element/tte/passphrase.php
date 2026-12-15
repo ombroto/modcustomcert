@@ -15,11 +15,21 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Lets the signing official named on a TTE element supply their passphrase.
+ * The signing session for the one element a token link names.
  *
  * The token in the link says which element is being signed. It does not say who may
  * sign it: that is the Moodle account bound to the element, and the official has to
  * be logged in as that account before this page shows them anything.
+ *
+ * This is the single-element sibling of sign.php, and it works the same way. It used
+ * to collect a passphrase, check it and keep it; it now collects nothing. It renders
+ * an empty password field beside a preview of what is about to be signed, and the
+ * browser does the rest: it reads the field, has the service check what is in it, and
+ * then sends it back one certificate at a time. The passphrase therefore only ever
+ * travels from the browser to the server - no response this file sends contains it, so
+ * there is nothing to find in the page source, in a proxy's copy of it, or in anything
+ * with access to the DOM. Nothing on this page writes it anywhere either, because
+ * nothing on this page ever holds it.
  *
  * @package    customcertelement_tte
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -27,13 +37,12 @@
 
 require_once(__DIR__ . '/../../../../config.php');
 
-use customcertelement_tte\api_client;
 use customcertelement_tte\event\signer_access_denied;
-use customcertelement_tte\passphrase_rejected_exception;
 use customcertelement_tte\rate_limiter;
-use customcertelement_tte\service_auth_exception;
 use customcertelement_tte\signer_store;
-use customcertelement_tte\transport_exception;
+use customcertelement_tte\signing_loop;
+use customcertelement_tte\signing_queue;
+use customcertelement_tte\signing_session;
 
 $token = required_param('token', PARAM_ALPHANUM);
 $logout = optional_param('logout', 0, PARAM_BOOL);
@@ -62,10 +71,24 @@ if ($logout) {
 // about which tokens exist - not even whether this one does.
 require_login();
 
+// Refused outright, before the field that would collect a passphrase is even built:
+// every request the loop makes carries it in the body, and on plain HTTP that is in
+// the clear. The same question sign.php and the endpoint ask, through the same method,
+// so the three ways into the signing path cannot drift apart. A developer debugging a
+// local site is the one exception.
+if (!signing_session::transport_is_secure()) {
+    echo $OUTPUT->header();
+    echo $OUTPUT->notification(get_string('signinghttpsrequired', 'customcertelement_tte'), 'error');
+    echo $OUTPUT->footer();
+    exit;
+}
+
 $record = signer_store::get_by_token($token);
 
 // One identical message for missing, expired and exhausted tokens, so this page
-// never reveals which tokens exist.
+// never reveals which tokens exist. This page is reached by token, so a message that
+// told a missing token from an expired one from somebody else's would answer, for
+// anyone who cared to ask it repeatedly, which tokens this site has.
 if (!$record || !signer_store::token_is_live($record)) {
     echo $OUTPUT->header();
     echo $OUTPUT->notification(get_string('passphraselinkinvalid', 'customcertelement_tte'), 'error');
@@ -129,46 +152,35 @@ if ($templatecontext->contextlevel == CONTEXT_MODULE) {
     $course = $DB->get_record('course', ['id' => $templatecm->course], '*', MUST_EXIST);
 }
 
-$mform = new \customcertelement_tte\form\passphrase_form($pageurl);
-$mform->set_data(['token' => $token]);
-
-$error = null;
-$done = false;
-
-if ($data = $mform->get_data()) {
-    try {
-        api_client::verify_passphrase($nik, $data->passphrase);
-        signer_store::mark_verified($record->id);
-        $done = true;
-    } catch (transport_exception $e) {
-        // The service was unreachable - not the signer's fault, so this does not
-        // count against their attempts.
-        $error = $e->getMessage();
-    } catch (service_auth_exception $e) {
-        // This site's own API account was refused, so the service never even looked at
-        // the passphrase. Burning an attempt here would lock the official out of a link
-        // that could not have worked until an administrator fixes the settings.
-        $error = $e->getMessage();
-    } catch (passphrase_rejected_exception $e) {
-        // The one failure the official can do something about. Say so plainly, and say
-        // how many tries are left, so they know when to stop and ask for a new link
-        // instead of spending the last one guessing.
-        signer_store::record_failed_attempt($record->id, $e->get_underlying_code());
-        $error = $e->getMessage() . ' ' . get_string('passphraseattemptsleft',
-            'customcertelement_tte', signer_store::attempts_left($record->id));
-    } catch (moodle_exception $e) {
-        signer_store::record_failed_attempt($record->id);
-        $error = $e->getMessage();
+// This link's queue, and only this link's: the official may hold several elements, and
+// the one the token names is the one they came here to sign. The filter is applied to
+// what the queue returned rather than asked of the database, because every gate the
+// queue applies - the account binding, the signing order, a deleted learner - has to
+// run first and the element id must not become a way around any of them. The central
+// page is where the rest of their work is, and it is linked from the status panel.
+$items = [];
+foreach (signing_queue::items_for_user((int) $USER->id) as $item) {
+    if ((int) $item->elementid === (int) $record->elementid) {
+        $items[] = $item;
     }
 }
 
-echo $OUTPUT->header();
+$mform = new \customcertelement_tte\form\signing_form($pageurl);
+$mform->set_data(['customcertid' => 0]);
 
-if ($done) {
-    echo $OUTPUT->notification(get_string('passphrasestored', 'customcertelement_tte'), 'success');
-    echo $OUTPUT->footer();
-    exit;
+// Nothing posted to this page is read by this file. That is not on its own enough to
+// say no response can contain a passphrase: $mform->display() below builds part of this
+// response too, and moodleform repopulates its elements from $_POST, which would render
+// a posted passphrase straight back into the field's value attribute. What stops that is
+// the setConstant('passphrase', '') in signing_form, which wins over a submitted value;
+// the disabled submit control means a genuine post should never happen in the first
+// place. Both are needed, and neither is a substitute for the other.
+if ($items) {
+    $PAGE->requires->js_call_amd('customcertelement_tte/signing_session', 'init',
+        [signing_loop::config($items)]);
 }
+
+echo $OUTPUT->header();
 
 echo html_writer::start_div('card mx-auto', ['style' => 'max-width: 95%;']);
 echo html_writer::start_div('card-body');
@@ -189,6 +201,9 @@ if ($redaksi !== '') {
     echo html_writer::div(nl2br(s($redaksi)), 'alert alert-info');
 }
 
+echo html_writer::tag('p', html_writer::tag('strong',
+    get_string('signingtotal', 'customcertelement_tte', count($items))));
+
 echo html_writer::tag('h6', get_string('certificatepreview', 'customcertelement_tte'));
 $previewurl = new moodle_url('/mod/customcert/element/tte/preview.php', ['token' => $token]);
 echo html_writer::tag('iframe', '', [
@@ -197,11 +212,47 @@ echo html_writer::tag('iframe', '', [
     'style' => 'width: 100%; height: 400px; border: 1px solid #ccc;',
 ]);
 
-if ($error !== null) {
-    echo $OUTPUT->notification($error, 'error');
+if (!$items) {
+    // Nothing is waiting on this element, which is not a refusal and not an error: the
+    // official has either finished it or has not been reached yet by the signatures
+    // that come before theirs. The link stays open so they can come back to it.
+    echo $OUTPUT->notification(get_string('signingnothingtosign', 'customcertelement_tte'), 'info');
+    echo html_writer::div(html_writer::link(
+        new moodle_url('/mod/customcert/element/tte/sign.php'),
+        get_string('signingpagetitle', 'customcertelement_tte')), 'mt-2');
+    echo html_writer::end_div();
+    echo html_writer::end_div();
+    echo $OUTPUT->footer();
+    exit;
 }
 
+// Said before anything starts, not after: a tab closed halfway leaves the signed ones
+// signed and the rest in the queue, and the official has to know that is the deal.
+echo $OUTPUT->notification(get_string('signingkeeptabopen', 'customcertelement_tte'), 'warning');
+
+// Said where the official will look for the button that does not work. The form's
+// submit control ships disabled and only the module enables it, so without JavaScript
+// nothing can be posted from here at all - which is deliberate, because a passphrase
+// in a request body this page has no use for is a secret in a place a web server's
+// log, a proxy or a crash handler can keep outside Moodle's reach.
+echo html_writer::tag('noscript',
+    html_writer::div(get_string('signingneedsjs', 'customcertelement_tte'), 'alert alert-warning'));
+
+// The field is rendered empty, and it is emptied again by the module the moment it has
+// read it. It is never given a value by this file.
 $mform->display();
+
+echo html_writer::div(
+    html_writer::tag('strong', '', ['id' => 'tte-signing-progress']) . ' ' .
+    html_writer::tag('span', '', ['id' => 'tte-signing-status']),
+    'alert alert-info', ['id' => 'tte-signing-panel', 'role' => 'status', 'aria-live' => 'polite']);
+echo html_writer::tag('ul', '', ['id' => 'tte-signing-results', 'class' => 'list-unstyled']);
+
+// Where the rest of their work is: this link covers one element, and an official who
+// signs for several diklat should not need one email per element to find the others.
+echo html_writer::div(html_writer::link(
+    new moodle_url('/mod/customcert/element/tte/sign.php'),
+    get_string('signingpagetitle', 'customcertelement_tte')), 'mt-3');
 
 echo html_writer::end_div();
 echo html_writer::end_div();
