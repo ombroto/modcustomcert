@@ -30,7 +30,7 @@ What you would see instead, days later, is this:
 On this site the blast radius is not hypothetical: 243 of 269 activities have
 `emailstudents = 1`, and `customcert/useadhoc = 0`, which means
 `issue_certificates_task` runs the mail **inline** inside cron rather than as an adhoc
-task (`classes/task/issue_certificates_task.php:199-203`).
+task (`classes/task/issue_certificates_task.php:228-232`).
 
 ## If you must upgrade
 
