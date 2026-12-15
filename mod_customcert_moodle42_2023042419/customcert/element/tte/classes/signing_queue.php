@@ -42,6 +42,30 @@ class signing_queue {
     const ISSUE_CHUNK = 500;
 
     /**
+     * Lists the accounts that are bound to a signing element and could have a queue.
+     *
+     * This is the inverse of the per-user methods below: it starts from the signer
+     * table, which holds a handful of officials, and not from the user table, which
+     * holds thousands of people who have never signed anything. It only narrows who is
+     * worth asking; whether anything is waiting is still decided by the per-user
+     * methods, so the order gate and the deleted-learner rule live in one place.
+     * Deleted and suspended accounts are left out because no one can act as them.
+     *
+     * @return int[] distinct Moodle account ids, ascending
+     */
+    public static function officials(): array {
+        global $DB;
+
+        return array_map('intval', $DB->get_fieldset_sql(
+            "SELECT DISTINCT s.userid
+               FROM {" . signer_store::TABLE . "} s
+               JOIN {user} u ON u.id = s.userid
+              WHERE s.userid IS NOT NULL AND u.deleted = 0 AND u.suspended = 0
+           ORDER BY s.userid ASC"
+        ));
+    }
+
+    /**
      * Lists the activities that have certificates waiting for an official.
      *
      * @param int $userid the signing official's Moodle account

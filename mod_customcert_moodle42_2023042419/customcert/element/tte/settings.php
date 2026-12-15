@@ -59,3 +59,7 @@ $settings->add(new admin_setting_configtext('customcertelement_tte/signtimeout',
 $settings->add(new admin_setting_configtext('customcertelement_tte/tokenexpirydays',
     get_string('tokenexpirydays', 'customcertelement_tte'),
     get_string('tokenexpirydays_desc', 'customcertelement_tte'), 7, PARAM_INT));
+
+$settings->add(new admin_setting_configtext('customcertelement_tte/reminderdays',
+    get_string('reminderdays', 'customcertelement_tte'),
+    get_string('reminderdays_desc', 'customcertelement_tte'), 7, PARAM_INT));
