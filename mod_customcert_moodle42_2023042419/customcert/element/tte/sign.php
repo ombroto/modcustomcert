@@ -103,6 +103,7 @@ function tte_sign_loop_config(array $items): array {
         'items' => $queue,
         'formid' => \customcertelement_tte\form\signing_form::FORM_ID,
         'inputid' => \customcertelement_tte\form\signing_form::INPUT_ID,
+        'submitid' => \customcertelement_tte\form\signing_form::SUBMIT_ID,
         'retryreason' => signing_session::REASON_SIGNING_IN_PROGRESS,
         'reasons' => $reasons,
         'strings' => [
@@ -177,6 +178,14 @@ if (!$items) {
 // Said before anything starts, not after: a tab closed halfway leaves the signed ones
 // signed and the rest in the queue, and the official has to know that is the deal.
 echo $OUTPUT->notification(get_string('signingkeeptabopen', 'customcertelement_tte'), 'warning');
+
+// Said where the official will look for the button that does not work. The form's
+// submit control ships disabled and only the module enables it, so without JavaScript
+// nothing can be posted from here at all - which is deliberate, because a passphrase
+// in a request body this page has no use for is a secret in a place a web server's
+// log, a proxy or a crash handler can keep outside Moodle's reach.
+echo html_writer::tag('noscript',
+    html_writer::div(get_string('signingneedsjs', 'customcertelement_tte'), 'alert alert-warning'));
 
 // The field is rendered empty, and it is emptied again by the module the moment it has
 // read it. It is never given a value by this file.

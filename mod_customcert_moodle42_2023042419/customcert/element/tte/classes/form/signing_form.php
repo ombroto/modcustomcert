@@ -47,6 +47,9 @@ class signing_form extends \moodleform {
     /** @var string the passphrase field's id, which is the only place the value lives. */
     const INPUT_ID = 'id_passphrase';
 
+    /** @var string the submit control's id; it ships disabled and the module enables it. */
+    const SUBMIT_ID = 'tte-signing-submit';
+
     /**
      * Form definition.
      */
@@ -73,6 +76,19 @@ class signing_form extends \moodleform {
         $mform->setType('passphrase', PARAM_RAW);
         $mform->addRule('passphrase', get_string('required'), 'required', null, 'client');
 
-        $this->add_action_buttons(false, get_string('signingstart', 'customcertelement_tte'));
+        // Shipped disabled, and enabled by the module the moment it has taken the form
+        // over. A browser with JavaScript off therefore cannot submit this form at all,
+        // which is the point: the module is what keeps the value in the browser, and
+        // without it the field would be posted to a server that has no use for it. A
+        // passphrase in a request body buys nothing here and can be picked up outside
+        // Moodle's control - by an access log that was configured to keep bodies, a
+        // proxy, or a crash handler. The noscript line on the page says so in words;
+        // this is what makes it true.
+        //
+        // add_action_buttons() is not used, because it offers no way to set an
+        // attribute on the button it builds.
+        $mform->addElement('submit', 'submitbutton',
+            get_string('signingstart', 'customcertelement_tte'),
+            ['disabled' => 'disabled', 'id' => self::SUBMIT_ID]);
     }
 }

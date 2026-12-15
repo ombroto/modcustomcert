@@ -47,6 +47,7 @@ define([], function() {
         init: function(config) {
             var form = document.getElementById(config.formid);
             var input = document.getElementById(config.inputid);
+            var submit = document.getElementById(config.submitid);
             var progress = document.getElementById('tte-signing-progress');
             var status = document.getElementById('tte-signing-status');
             var results = document.getElementById('tte-signing-results');
@@ -300,6 +301,14 @@ define([], function() {
                 event.preventDefault();
                 start();
             });
+
+            // Only now, with the handler attached, does the form become usable. It is
+            // rendered disabled, so a browser that never ran this module cannot post the
+            // passphrase to a page that has no use for it - and the order matters: the
+            // button must not come alive before the thing that intercepts it exists.
+            if (submit) {
+                submit.disabled = false;
+            }
         }
     };
 });
