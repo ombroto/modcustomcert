@@ -35,7 +35,7 @@ require_once($CFG->libdir . '/filelib.php');
 
 $code = required_param('code', PARAM_ALPHANUM);
 
-$sql = "SELECT ci.id, c.verifyany, ct.contextid
+$sql = "SELECT ci.id, c.verifyany, ct.contextid, ct.id AS templateid
           FROM {customcert_issues} ci
           JOIN {customcert} c
             ON ci.customcertid = c.id
@@ -60,11 +60,22 @@ if (!$issue->verifyany) {
     require_capability('mod/customcert:verifycertificate', $context);
 }
 
-$file = \customcertelement_tte\signed_store::get($context, (int) $issue->id);
+// The finished document only, read through the one rule every reader of it shares - not
+// whatever is in the store. Since signing became the officials' own work, a document is
+// kept after each signature so the next official has something to sign, so the store holds
+// partially signed certificates as a matter of course: two of three officials, unmarked and
+// perfectly real. This is the public verification route, and with verifyany it answers
+// without a login at all, so serving one of those would tell a prospective employer or an
+// auditor that an unfinished certificate is authentic - through the one endpoint whose
+// whole purpose is attesting that it is. The spec's rule is exactly this: the signature
+// rows decide, never the presence of a file.
+$file = \customcertelement_tte\signing_progress::completed_document($context,
+    (int) $issue->templateid, (int) $issue->id);
 
 if (!$file) {
-    // Issued before certificates were kept, or issued without a TTE element. The
-    // verification page can still say something truthful about the code.
+    // Three cases, and the honest answer to all three is not a PDF: issued before
+    // certificates were kept, issued without a TTE element, or a chain that has not
+    // finished. The verification page can still say something truthful about the code.
     $verifyurl->param('contextid', $issue->contextid);
     redirect($verifyurl);
 }

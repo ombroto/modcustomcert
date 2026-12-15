@@ -474,6 +474,33 @@ final class email_hold_test extends advanced_testcase {
     }
 
     /**
+     * A partially signed document is not a certificate, whoever asks for it.
+     *
+     * The public verification route serves whatever completed_document() returns, and with
+     * verifyany it answers without a login: the printed code is the whole credential. Since
+     * signing became the officials' own work a document is stored after every signature, so
+     * a two-of-three chain has a real, unwatermarked PDF in the store - and handing that to
+     * a verifier would attest that an unfinished certificate is genuine.
+     */
+    public function test_a_partially_signed_document_is_not_a_valid_certificate(): void {
+        $fixture = $this->build_certificate(3, 1);
+
+        $this->record_signed($fixture, 0);
+        $this->record_signed($fixture, 1);
+        signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'PARTIALBYTES');
+
+        // The file is there, and real, and it is not an answer.
+        $this->assertNotNull(signed_store::get($fixture->context, $fixture->issueid));
+        $this->assertNull(signing_progress::completed_document($fixture->context,
+            $fixture->template->get_id(), $fixture->issueid));
+
+        $this->record_signed($fixture, 2);
+
+        $this->assertSame('PARTIALBYTES', signing_progress::completed_document($fixture->context,
+            $fixture->template->get_id(), $fixture->issueid)->get_content());
+    }
+
+    /**
      * Queueing is asked for by issue, and an issue that does not exist earns no task.
      */
     public function test_a_missing_issue_queues_nothing(): void {
