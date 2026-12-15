@@ -124,6 +124,7 @@ $string['signingprogress'] = '{$a->done} dari {$a->total}';
 $string['signingstart'] = 'Mulai menandatangani';
 $string['signingsummary'] = 'Ditandatangani: {$a->signed}. Belum ditandatangani: {$a->failed}. Masih menunggu: {$a->pending}.';
 $string['signingtotal'] = 'Sertifikat yang menunggu tanda tangan Anda: {$a}';
+$string['signingunknownaction'] = 'Itu bukan tindakan yang dikenali oleh sesi penandatanganan.';
 $string['signingverified'] = 'Passphrase Anda diterima. Penandatanganan dimulai - biarkan tab ini tetap terbuka.';
 $string['signingverifying'] = 'Memeriksa passphrase Anda pada layanan penandatanganan...';
 $string['signingwaiting'] = 'Menunggu permintaan penandatanganan lain pada sertifikat ini selesai.';

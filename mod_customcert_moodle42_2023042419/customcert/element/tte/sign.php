@@ -140,10 +140,13 @@ $items = signing_queue::items_for_user($userid, $filter);
 $mform = new \customcertelement_tte\form\signing_form($pageurl);
 $mform->set_data(['customcertid' => $filter ?? 0]);
 
-// Nothing posted to this page is read. The field is submitted to the module, which
-// keeps the value in the browser; there is no server-side branch here for a passphrase
-// to arrive in, which is what makes "no response contains it" true by construction
-// rather than by care.
+// Nothing posted to this page is read by this file. That is not on its own enough to
+// say no response can contain a passphrase: $mform->display() below builds part of this
+// response too, and moodleform repopulates its elements from $_POST, which would render
+// a posted passphrase straight back into the field's value attribute. What stops that is
+// the setConstant('passphrase', '') in signing_form, which wins over a submitted value;
+// the disabled submit control means a genuine post should never happen in the first
+// place. Both are needed, and neither is a substitute for the other.
 if ($items) {
     $PAGE->requires->js_call_amd('customcertelement_tte/signing_session', 'init',
         [tte_sign_loop_config($items)]);

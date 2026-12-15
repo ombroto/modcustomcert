@@ -211,15 +211,24 @@ class signing_session {
      * the official's own browser and this site. The page and the endpoint ask this same
      * question, so the two entry points to the signing path cannot drift apart.
      *
-     * The developer-debug escape is for a local site on http://localhost, where there is
-     * no network to watch; a production site never has debugdeveloper on.
+     * The escape is for a developer on a local site, and it is keyed to the host as well
+     * as to the debug level. Keying it to the debug level alone was wrong: turning on
+     * developer debugging to chase an unrelated bug is ordinary administration, and on a
+     * production site reached over plain http it would silently switch signing back on -
+     * putting every official's passphrase on the wire in cleartext, once per certificate.
+     * A loopback host cannot leave the machine, so there is no network there to watch.
      *
      * @return bool
      */
     public static function transport_is_secure(): bool {
         global $CFG;
 
-        return strpos($CFG->wwwroot, 'https://') === 0 || !empty($CFG->debugdeveloper);
+        if (strpos($CFG->wwwroot, 'https://') === 0) {
+            return true;
+        }
+
+        return !empty($CFG->debugdeveloper)
+            && preg_match('#^https?://(localhost|127\.0\.0\.1|\[::1\])([:/]|$)#', $CFG->wwwroot) === 1;
     }
 
     /**

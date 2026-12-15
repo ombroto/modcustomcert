@@ -76,6 +76,17 @@ class signing_form extends \moodleform {
         $mform->setType('passphrase', PARAM_RAW);
         $mform->addRule('passphrase', get_string('required'), 'required', null, 'client');
 
+        // This is what actually keeps a submitted passphrase out of the page, and it is
+        // needed because moodleform repopulates its elements from $_POST: the marker
+        // element added in its constructor makes _process_submission() call
+        // updateSubmission(), onQuickFormEvent() then prefers the submitted value, and
+        // element-passwordunmask.mustache renders it straight into value="...". A genuine
+        // post of this form would therefore redisplay the passphrase in the response -
+        // the reflected secret this branch exists to avoid, reached from the form's end
+        // rather than the page's. A constant wins over a submitted value in
+        // onQuickFormEvent(), so the field is rendered empty whatever was posted.
+        $mform->setConstant('passphrase', '');
+
         // Shipped disabled, and enabled by the module the moment it has taken the form
         // over. A browser with JavaScript off therefore cannot submit this form at all,
         // which is the point: the module is what keeps the value in the browser, and

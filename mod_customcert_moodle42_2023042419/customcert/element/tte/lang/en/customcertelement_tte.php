@@ -120,6 +120,7 @@ $string['signingprogress'] = '{$a->done} of {$a->total}';
 $string['signingstart'] = 'Start signing';
 $string['signingsummary'] = 'Signed: {$a->signed}. Not signed: {$a->failed}. Still waiting: {$a->pending}.';
 $string['signingtotal'] = 'Certificates waiting for your signature: {$a}';
+$string['signingunknownaction'] = 'That is not something the signing session knows how to do.';
 $string['signingverified'] = 'Your passphrase has been accepted. Signing has started - keep this tab open.';
 $string['signingverifying'] = 'Checking your passphrase with the signing service...';
 $string['signingwaiting'] = 'Waiting for another signing request on this certificate to finish.';

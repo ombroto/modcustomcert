@@ -18,9 +18,11 @@
  *
  * The passphrase is read from the field the official typed it into and lives in one
  * closure variable here. It never comes from the server and never goes back into the
- * page: it is sent in the body of each request and nowhere else. It is not written to
- * sessionStorage, localStorage, a cookie, a URL, an element's value or any variable
- * that outlives this page - BSrE forbids any mechanism at all for keeping it, and a
+ * page: it is sent in the body of each request and nowhere else. This module writes it
+ * to no storage, no cookie, no URL and no element, and it clears the two places the
+ * browser itself keeps it - the field's own value, and the copy core's passwordunmask
+ * widget renders beside it, which holds the plaintext once the official has clicked
+ * reveal. BSrE forbids any mechanism at all for keeping it, and a
  * loop that signs three hundred certificates needs it three hundred times, so it is
  * re-sent rather than stashed once. Closing the tab ends the session; what has been
  * signed by then is signed, the rest stay queued, and the official types it again.
@@ -90,7 +92,40 @@ define([], function() {
              * @return {String}
              */
             var explain = function(code) {
+                if (!code) {
+                    // An answer with neither a signature nor a reason is not one this
+                    // endpoint sends; whatever it was, it is not something to render as
+                    // the word "null" at an official.
+                    return config.strings.networkfailed;
+                }
                 return config.reasons[code] || code;
+            };
+
+            /**
+             * Empties every place the browser is holding what was typed.
+             *
+             * The field's value is only one of them: core's passwordunmask widget keeps a
+             * second copy in the element beside it, as x's normally but as plaintext from
+             * the moment the official clicks reveal - and hiding the form would leave that
+             * copy sitting in the DOM for the whole signing run, readable by innerHTML and
+             * by anything with access to the page. Clearing it also stops the collapsed
+             * display showing a row of x's for a value that is no longer there.
+             */
+            var clearField = function() {
+                input.value = '';
+
+                var wrapper = document.querySelector('[data-passwordunmaskid="' + config.inputid + '"]');
+                if (!wrapper) {
+                    return;
+                }
+
+                var shown = wrapper.querySelector('[data-passwordunmask="displayvalue"]');
+                if (shown) {
+                    shown.textContent = '';
+                }
+
+                // So that a later redisplay by the widget does not reveal anything either.
+                wrapper.removeAttribute('data-unmasked');
             };
 
             /**
@@ -258,9 +293,10 @@ define([], function() {
 
                 var passphrase = input.value;
 
-                // Out of the field the moment it has been read. From here it exists only
-                // as an argument on its way into a request body.
-                input.value = '';
+                // Out of the field, and out of the widget's display copy, the moment it
+                // has been read. From here it exists only as an argument on its way into
+                // a request body.
+                clearField();
 
                 if (!passphrase) {
                     return;

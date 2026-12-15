@@ -29,6 +29,7 @@ use advanced_testcase;
 use stdClass;
 
 require_once(__DIR__ . '/fixtures/capturing_signing_session.php');
+require_once(__DIR__ . '/fixtures/answering_signing_request.php');
 
 /**
  * Tests for the authority behind the signing session's endpoint.
@@ -158,10 +159,19 @@ final class sign_ajax_test extends advanced_testcase {
         $fixture = $this->build_queue(3);
         $before = signer_store::attempts_left($fixture->signerrowid);
 
-        // What the endpoint's verify action does when verify_passphrase() throws: count
-        // the attempt, answer with what is left, and start no loop.
-        signer_store::record_failed_attempt($fixture->signerrowid, 'passphraserejected');
+        // The verification itself spends the attempt. Nothing here records one: delete
+        // the record_failed_attempt() call from signing_request::verify() and this test
+        // fails, which is the whole point of calling the real thing.
+        answering_signing_request::reset();
+        answering_signing_request::$throw = new passphrase_rejected_exception('servicesaidno');
 
+        $answer = answering_signing_request::verify($fixture->officialid, $fixture->elementid,
+            self::PASSPHRASE);
+
+        $this->assertFalse($answer['verified']);
+        $this->assertSame($before - 1, $answer['attemptsleft']);
+        $this->assertCount(1, answering_signing_request::$calls);
+        $this->assertSame(self::PASSPHRASE, answering_signing_request::$calls[0]['passphrase']);
         $this->assertSame($before - 1, signer_store::attempts_left($fixture->signerrowid));
         $this->assertSame(0, $DB->count_records(signature_log::TABLE, ['elementid' => $fixture->elementid]));
         $this->assertSame(3, signing_queue::count_for_user($fixture->officialid));
@@ -170,7 +180,8 @@ final class sign_ajax_test extends advanced_testcase {
         // The attempt row records a code, never the words the service chose or the
         // passphrase they can quote back.
         $row = $DB->get_record(signer_store::TABLE, ['id' => $fixture->signerrowid], '*', MUST_EXIST);
-        $this->assertSame('passphraserejected', $row->lastfailure);
+        // The code the service's refusal carried, which is what verify() passes on.
+        $this->assertSame('servicesaidno', $row->lastfailure);
         foreach ((array) $row as $value) {
             $this->assertStringNotContainsString(self::PASSPHRASE, (string) $value);
         }
@@ -250,7 +261,43 @@ final class sign_ajax_test extends advanced_testcase {
         $CFG->wwwroot = 'http://example.com';
         $this->assertFalse(signing_session::transport_is_secure());
 
+        // Turning on developer debugging to chase an unrelated bug is ordinary
+        // administration. It must not put every official's passphrase on the wire.
         $CFG->debugdeveloper = true;
-        $this->assertTrue(signing_session::transport_is_secure());
+        $this->assertFalse(signing_session::transport_is_secure());
+
+        // A loopback host is the one place there is no network to watch.
+        foreach (['http://localhost', 'http://localhost:8080', 'http://127.0.0.1/moodle'] as $local) {
+            $CFG->wwwroot = $local;
+            $this->assertTrue(signing_session::transport_is_secure());
+        }
+
+        // Not a loopback host, however it is spelled.
+        foreach (['http://localhost.example.com', 'http://127.0.0.1.example.com'] as $remote) {
+            $CFG->wwwroot = $remote;
+            $this->assertFalse(signing_session::transport_is_secure());
+        }
+    }
+
+    /**
+     * An account the element is not bound to cannot spend another official's attempts.
+     *
+     * The element id is a number the browser chose, so this is the only thing standing
+     * between a logged in stranger and five refused attempts against somebody else's
+     * link - which would lock its owner out of their own queue.
+     */
+    public function test_verifying_against_an_element_of_somebody_elses_is_refused(): void {
+        $fixture = $this->build_queue(1);
+        $stranger = $this->getDataGenerator()->create_user();
+        $before = signer_store::attempts_left($fixture->signerrowid);
+
+        answering_signing_request::reset();
+        $answer = answering_signing_request::verify((int) $stranger->id, $fixture->elementid,
+            self::PASSPHRASE);
+
+        $this->assertFalse($answer['verified']);
+        $this->assertSame(signing_session::REASON_NOT_BOUND, $answer['reason']);
+        $this->assertSame([], answering_signing_request::$calls);
+        $this->assertSame($before, signer_store::attempts_left($fixture->signerrowid));
     }
 }

@@ -38,13 +38,8 @@ define('AJAX_SCRIPT', true);
 
 require_once(__DIR__ . '/../../../../config.php');
 
-use customcertelement_tte\api_client;
-use customcertelement_tte\passphrase_rejected_exception;
-use customcertelement_tte\service_auth_exception;
-use customcertelement_tte\signer_store;
-use customcertelement_tte\signing_queue;
+use customcertelement_tte\signing_request;
 use customcertelement_tte\signing_session;
-use customcertelement_tte\transport_exception;
 
 require_login();
 
@@ -64,6 +59,15 @@ if (!signing_session::transport_is_secure()) {
 }
 
 $action = optional_param('action', 'sign', PARAM_ALPHA);
+
+// Named rather than guessed: anything that is not one of these two would otherwise
+// be treated as a signature request. Nothing is unsafe either way, because every
+// gate above and every check inside sign_one() still applies, but a request nobody
+// meant to send should be refused rather than acted on.
+if ($action !== 'sign' && $action !== 'verify') {
+    throw new moodle_exception('signingunknownaction', 'customcertelement_tte');
+}
+
 $elementid = required_param('elementid', PARAM_INT);
 
 // PARAM_RAW: a passphrase is whatever the official's certificate was registered with,
@@ -75,7 +79,7 @@ if ($action === 'verify') {
     // Checked once, before the loop starts: a passphrase the service will turn down
     // must not be tried against three hundred certificates, because each try spends one
     // of the five attempts this official's link has left.
-    $answer = tte_sign_verify((int) $USER->id, $elementid, $passphrase);
+    $answer = signing_request::verify((int) $USER->id, $elementid, $passphrase);
 } else {
     $issueid = required_param('issueid', PARAM_INT);
 
@@ -95,124 +99,3 @@ if ($action === 'verify') {
 
 header('Content-Type: application/json; charset=utf-8');
 echo json_encode($answer);
-
-/**
- * Has the service check one official's passphrase, once.
- *
- * @param int $userid the account asking
- * @param int $elementid the element whose NIK the passphrase belongs to
- * @param string $passphrase the passphrase the official just typed
- * @return array verified, reason, attemptsleft and a message for the official
- */
-function tte_sign_verify(int $userid, int $elementid, string $passphrase): array {
-    global $DB;
-
-    $signer = signer_store::get_by_element($elementid);
-
-    // The element id came from the browser, so it is worth exactly nothing until the
-    // store says this account is the official bound to it. Without this, a logged in
-    // stranger could spend another official's attempts five at a time and lock them out
-    // of their own queue.
-    if (!$signer || !signer_store::user_may_open($signer, $userid)) {
-        return [
-            'verified' => false,
-            'reason' => signing_session::REASON_NOT_BOUND,
-            'attemptsleft' => null,
-            'message' => get_string('reason_' . signing_session::REASON_NOT_BOUND, 'customcertelement_tte'),
-        ];
-    }
-
-    $elementdata = json_decode((string) $DB->get_field('customcert_elements', 'data',
-        ['id' => $elementid], MUST_EXIST));
-    $nik = (string) ($elementdata->nik ?? '');
-
-    try {
-        api_client::verify_passphrase($nik, $passphrase);
-    } catch (transport_exception $e) {
-        // The service was unreachable - not the official's fault, so it costs them
-        // nothing.
-        return tte_sign_verify_failed($e->errorcode, $e->getMessage());
-    } catch (service_auth_exception $e) {
-        // This site's own API account was refused, so the service never looked at the
-        // passphrase. Burning an attempt here would lock the official out over a
-        // setting only an administrator can fix.
-        return tte_sign_verify_failed($e->errorcode, $e->getMessage());
-    } catch (passphrase_rejected_exception $e) {
-        signer_store::record_failed_attempt((int) $signer->id, $e->get_underlying_code());
-        $left = signer_store::attempts_left((int) $signer->id);
-
-        return tte_sign_verify_failed($e->errorcode, $e->getMessage() . ' ' .
-            get_string('passphraseattemptsleft', 'customcertelement_tte', $left), $left);
-    } catch (moodle_exception $e) {
-        signer_store::record_failed_attempt((int) $signer->id);
-
-        return tte_sign_verify_failed($e->errorcode, $e->getMessage(),
-            signer_store::attempts_left((int) $signer->id));
-    }
-
-    // All this records is that a passphrase was accepted - the passphrase itself is not
-    // an argument to it. Every element of this official's that signs for the same NIK is
-    // the same registered certificate, so the service's answer is about all of them;
-    // leaving the others pending would refuse them one by one in the loop for something
-    // that has just been proved.
-    foreach (tte_sign_rows_for_nik($userid, $nik) as $rowid) {
-        signer_store::mark_verified($rowid);
-    }
-
-    return [
-        'verified' => true,
-        'reason' => null,
-        'attemptsleft' => null,
-        'message' => get_string('signingverified', 'customcertelement_tte'),
-    ];
-}
-
-/**
- * Builds the answer for a passphrase the service did not accept.
- *
- * @param string $reason the error code, never the service's own words
- * @param string $message what to show the official
- * @param int|null $attemptsleft how many tries are left, when an attempt was spent
- * @return array
- */
-function tte_sign_verify_failed(string $reason, string $message, ?int $attemptsleft = null): array {
-    return [
-        'verified' => false,
-        'reason' => $reason,
-        'attemptsleft' => $attemptsleft,
-        'message' => $message,
-    ];
-}
-
-/**
- * Finds the signer rows this official holds for one NIK, among their queued work.
- *
- * @param int $userid the signing official
- * @param string $nik the NIK whose passphrase the service has just accepted
- * @return int[] signer row ids
- */
-function tte_sign_rows_for_nik(int $userid, string $nik): array {
-    global $DB;
-
-    if ($nik === '') {
-        return [];
-    }
-
-    $rowids = [];
-    $elementids = array_unique(array_map(fn($item) => (int) $item->elementid,
-        signing_queue::items_for_user($userid)));
-
-    foreach ($elementids as $elementid) {
-        $signer = signer_store::get_by_element($elementid);
-        if (!$signer || !signer_store::user_may_open($signer, $userid)) {
-            continue;
-        }
-
-        $elementdata = json_decode((string) $DB->get_field('customcert_elements', 'data', ['id' => $elementid]));
-        if ((string) ($elementdata->nik ?? '') === $nik) {
-            $rowids[] = (int) $signer->id;
-        }
-    }
-
-    return $rowids;
-}
