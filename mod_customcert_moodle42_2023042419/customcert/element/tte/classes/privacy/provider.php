@@ -30,18 +30,35 @@ use core_privacy\local\request\contextlist;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use customcertelement_tte\signed_store;
 use customcertelement_tte\signer_store;
+use customcertelement_tte\task\notify_signers;
 
 /**
  * Privacy Subsystem for customcertelement_tte.
  *
- * Since signing officials were required to log in, this plugin records which Moodle
- * account may open each element's passphrase link. That user id is personal data of a
- * Moodle user and is what is declared, exported and deleted here.
+ * This plugin holds personal data about two different people, and they are not deleted
+ * the same way.
  *
- * The passphrase itself is not exported. It belongs to the official's electronic
- * certificate rather than to their Moodle account, it is held encrypted, and handing
- * it back in a data export would be handing out a signing credential in plain text.
+ * The signing official: since officials were required to log in, each TTE element
+ * records which Moodle account may open it and sign with it, along with that account's
+ * verification state and refused attempts. On erasure the row is kept and the account
+ * is released, because the row is the certificate element's signing configuration -
+ * the site's data - rather than the official's. The official is also the only person
+ * this plugin messages, and the only one it keeps a preference for.
+ *
+ * The learner: once signing became the official's own act, the document signed so far
+ * has to be kept between one official's day and the next, so this plugin stores a PDF
+ * of each learner's certificate under its own component. That file is the learner's
+ * personal data in the activity context, and nothing else deletes it: mod_customcert's
+ * provider removes the customcert_issues row and never touches another component's
+ * file area, so an erasure that ignored it would leave a named, downloadable
+ * certificate behind in the files table.
+ *
+ * No passphrase is declared, exported or deleted, because none is stored anywhere -
+ * BSrE forbids it. It only ever lives in memory, inside the request the official typed
+ * it into.
+ *
  * The NIK is stored on the certificate element, not against the account, and is
  * covered by mod_customcert's own provider.
  *
@@ -51,7 +68,11 @@ use customcertelement_tte\signer_store;
 class provider implements
         \core_privacy\local\metadata\provider,
         \core_privacy\local\request\core_userlist_provider,
+        \core_privacy\local\request\user_preference_provider,
         \core_privacy\local\request\plugin\provider {
+
+    /** @var string the subcontext the stored certificate is exported under. */
+    const EXPORT_PATH = 'privacy:path:signedcertificate';
 
     /**
      * Describes the data this plugin stores about Moodle users.
@@ -71,14 +92,50 @@ class provider implements
             'timemodified' => 'privacy:metadata:signer:timemodified',
         ], 'privacy:metadata:signer');
 
+        // The certificate as it has been signed so far, kept per issued certificate
+        // under this plugin's own component. Partial or complete, it is a document
+        // carrying a named learner, so it is declared even though the row describing
+        // the issue belongs to mod_customcert.
+        $collection->add_subsystem_link('core_files', [], 'privacy:metadata:core_files');
+
+        // Written by the notify_signers task: when this official was last told, and how
+        // many certificates that message counted. Nothing else, and never a passphrase.
+        $collection->add_user_preference(notify_signers::PREFERENCE,
+            'privacy:metadata:preference:signernotice');
+
+        // That same task is the only thing here that messages anybody, and it messages
+        // only the official whose queue it counted.
+        $collection->add_subsystem_link('core_message', [], 'privacy:metadata:core_message');
+
         return $collection;
+    }
+
+    /**
+     * Exports the reminder bookkeeping kept for a signing official.
+     *
+     * @param int $userid the user to export for
+     */
+    public static function export_user_preferences(int $userid) {
+        $stored = get_user_preferences(notify_signers::PREFERENCE, null, $userid);
+
+        if ($stored === null) {
+            return;
+        }
+
+        writer::export_user_preference('customcertelement_tte', notify_signers::PREFERENCE,
+            (string) $stored, get_string('privacy:metadata:preference:signernotice',
+                'customcertelement_tte'));
     }
 
     /**
      * Returns the contexts holding a signing binding for this user.
      *
-     * The context is the one the certificate template lives in, because that is where
-     * the element - and so the binding - belongs.
+     * Returns the contexts holding data about this user, as an official or as a learner.
+     *
+     * For a binding, the context is the one the certificate template lives in, because
+     * that is where the element - and so the binding - belongs. For a stored document it
+     * is the activity context the file was written into, which the file row names
+     * itself, so a context is only reported when a document is actually there.
      *
      * @param int $userid the user to look for
      * @return contextlist
@@ -95,7 +152,48 @@ class provider implements
 
         $contextlist->add_from_sql($sql, ['userid' => $userid]);
 
+        $contextlist->add_from_sql("SELECT f.contextid
+                                      FROM {files} f
+                                      JOIN {customcert_issues} ci ON ci.id = f.itemid
+                                     WHERE f.component = :component
+                                       AND f.filearea = :filearea
+                                       AND f.filename <> '.'
+                                       AND ci.userid = :userid", self::file_params() + ['userid' => $userid]);
+
         return $contextlist;
+    }
+
+    /**
+     * The query parameters naming this plugin's stored documents.
+     *
+     * @return array
+     */
+    protected static function file_params(): array {
+        return ['component' => signed_store::COMPONENT, 'filearea' => signed_store::FILEAREA];
+    }
+
+    /**
+     * Returns the ids of the issued certificates a user holds in one activity context.
+     *
+     * @param \context $context an activity context
+     * @param int[] $userids the users to look for
+     * @return int[] customcert_issues ids
+     */
+    protected static function issue_ids(\context $context, array $userids): array {
+        global $DB;
+
+        if (!$context instanceof \context_module || empty($userids)) {
+            return [];
+        }
+
+        if (!$cm = get_coursemodule_from_id('customcert', $context->instanceid, 0, false, IGNORE_MISSING)) {
+            return [];
+        }
+
+        list($insql, $params) = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
+
+        return $DB->get_fieldset_select('customcert_issues', 'id',
+            "customcertid = :customcertid AND userid $insql", $params + ['customcertid' => $cm->instance]);
     }
 
     /**
@@ -115,6 +213,15 @@ class provider implements
                    AND s.userid IS NOT NULL";
 
         $userlist->add_from_sql('userid', $sql, ['contextid' => $context->id]);
+
+        // And the learners whose signed or part-signed certificate is kept here.
+        $userlist->add_from_sql('userid', "SELECT ci.userid
+                                             FROM {files} f
+                                             JOIN {customcert_issues} ci ON ci.id = f.itemid
+                                            WHERE f.contextid = :contextid
+                                              AND f.component = :component
+                                              AND f.filearea = :filearea
+                                              AND f.filename <> '.'", self::file_params() + ['contextid' => $context->id]);
     }
 
     /**
@@ -152,6 +259,20 @@ class provider implements
             writer::with_context(\context::instance_by_id($record->contextid))->export_data(
                 [get_string('pluginname', 'customcertelement_tte'), $record->id], $data);
         }
+
+        // The certificate itself, as far as it has been signed. It is exported under its
+        // own path rather than beside the bindings, because a signer row id and an issue
+        // id are both small integers and the same number in the same context would
+        // otherwise be one folder holding two unrelated people's data.
+        foreach ($contextlist->get_contexts() as $context) {
+            foreach (self::issue_ids($context, [$userid]) as $issueid) {
+                writer::with_context($context)->export_area_files([
+                    get_string('pluginname', 'customcertelement_tte'),
+                    get_string(self::EXPORT_PATH, 'customcertelement_tte'),
+                    $issueid,
+                ], signed_store::COMPONENT, signed_store::FILEAREA, $issueid);
+            }
+        }
     }
 
     /**
@@ -169,7 +290,7 @@ class provider implements
      * @param \context $context the context to delete in
      */
     public static function delete_data_for_all_users_in_context(\context $context) {
-        global $DB;
+        global $CFG, $DB;
 
         $sql = "SELECT s.id
                   FROM {" . signer_store::TABLE . "} s
@@ -180,6 +301,15 @@ class provider implements
                    AND s.userid IS NOT NULL";
 
         self::unbind($DB->get_fieldset_sql($sql, ['contextid' => $context->id]));
+
+        // Every document in this area belongs to an issued certificate of this very
+        // activity, so clearing the context clears all of them: no itemid is given,
+        // which is how delete_area_files() is told to take the whole area.
+        if ($context instanceof \context_module) {
+            require_once($CFG->libdir . '/filelib.php');
+            get_file_storage()->delete_area_files($context->id, signed_store::COMPONENT,
+                signed_store::FILEAREA);
+        }
     }
 
     /**
@@ -206,6 +336,8 @@ class provider implements
                    AND ct.contextid $insql";
 
         self::unbind($DB->get_fieldset_sql($sql, $params));
+        self::forget_documents($contextlist->get_contexts(), [(int) $contextlist->get_user()->id]);
+        self::forget_notice((int) $contextlist->get_user()->id);
     }
 
     /**
@@ -234,6 +366,44 @@ class provider implements
                    AND s.userid $insql";
 
         self::unbind($DB->get_fieldset_sql($sql, $params));
+        self::forget_documents([$userlist->get_context()], array_map('intval', $userids));
+        foreach ($userids as $userid) {
+            self::forget_notice((int) $userid);
+        }
+    }
+
+    /**
+     * Removes the stored certificates of the given users in the given contexts.
+     *
+     * @param \context[] $contexts the approved contexts
+     * @param int[] $userids the users whose certificates go
+     */
+    protected static function forget_documents(array $contexts, array $userids): void {
+        global $CFG;
+
+        require_once($CFG->libdir . '/filelib.php');
+
+        foreach ($contexts as $context) {
+            foreach (self::issue_ids($context, $userids) as $issueid) {
+                signed_store::delete($context, (int) $issueid);
+            }
+        }
+    }
+
+    /**
+     * Forgets that this official was told about their queue.
+     *
+     * The preference is site-wide, so it goes in full even when a single context was
+     * approved. Losing it costs the official one earlier reminder and nothing else,
+     * whereas keeping it would leave a declared record of when this person was last
+     * written to - the same reason timeverified does not survive an erasure.
+     *
+     * @param int $userid the user to forget
+     */
+    protected static function forget_notice(int $userid): void {
+        if (get_user_preferences(notify_signers::PREFERENCE, null, $userid) !== null) {
+            unset_user_preference(notify_signers::PREFERENCE, $userid);
+        }
     }
 
     /**

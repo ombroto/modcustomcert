@@ -25,8 +25,14 @@ namespace customcertelement_tte;
 
 use advanced_testcase;
 use context_system;
+use core_privacy\local\metadata\types\database_table;
+use core_privacy\local\metadata\types\subsystem_link;
+use core_privacy\local\metadata\types\user_preference;
 use core_privacy\local\request\approved_contextlist;
+use core_privacy\local\request\approved_userlist;
+use core_privacy\local\request\writer;
 use customcertelement_tte\privacy\provider;
+use customcertelement_tte\task\notify_signers;
 use stdClass;
 
 /**
@@ -173,13 +179,308 @@ class privacy_provider_test extends advanced_testcase {
 
         $this->resetAfterTest();
 
-        $collection = provider::get_metadata(new \core_privacy\local\metadata\collection('customcertelement_tte'));
         $columns = $DB->get_columns(signer_store::TABLE);
+        $tables = 0;
 
-        foreach ($collection->get_collection() as $item) {
+        // Only the database tables: a user_preference item answers null to
+        // get_privacy_fields(), so walking every item and calling array_keys() on the
+        // answer is a TypeError on PHP 8 rather than an assertion.
+        foreach ($this->metadata() as $item) {
+            if (!$item instanceof database_table) {
+                continue;
+            }
+            $tables++;
+            $this->assertSame(signer_store::TABLE, $item->get_name());
             foreach (array_keys($item->get_privacy_fields()) as $field) {
                 $this->assertArrayHasKey($field, $columns, $field . ' is described but does not exist');
             }
         }
+
+        $this->assertSame(1, $tables, 'a table was declared that this test does not know about');
+    }
+
+    /**
+     * The collection this provider declares.
+     *
+     * @return \core_privacy\local\metadata\types\type[]
+     */
+    protected function metadata(): array {
+        return provider::get_metadata(
+            new \core_privacy\local\metadata\collection('customcertelement_tte'))->get_collection();
+    }
+
+    /**
+     * Returns the declared items of one type, keyed by name.
+     *
+     * @param string $class the type class to pick out
+     * @return \core_privacy\local\metadata\types\type[]
+     */
+    protected function declared(string $class): array {
+        $found = [];
+
+        foreach ($this->metadata() as $item) {
+            if ($item instanceof $class) {
+                $found[$item->get_name()] = $item;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * No passphrase column is claimed, because none is stored.
+     *
+     * BSrE forbids storing the passphrase at all, so a metadata declaration naming one
+     * would state in this plugin's own GDPR surface that it keeps what it must not, and
+     * every deletion path would be written against a column that is not there.
+     */
+    public function test_the_metadata_no_longer_claims_a_passphrase_column(): void {
+        $this->resetAfterTest();
+
+        foreach ($this->declared(database_table::class) as $name => $item) {
+            $this->assertArrayNotHasKey('passphrase', $item->get_privacy_fields(),
+                $name . ' still declares a passphrase');
+        }
+    }
+
+    /**
+     * The stored certificate is declared, through the files subsystem that holds it.
+     */
+    public function test_the_metadata_declares_the_stored_signed_document(): void {
+        $this->resetAfterTest();
+
+        $links = $this->declared(subsystem_link::class);
+
+        $this->assertArrayHasKey('core_files', $links);
+        $this->assertSame('privacy:metadata:core_files', $links['core_files']->get_summary());
+        // The summary is what a data subject actually reads, so it has to resolve.
+        $this->assertStringNotContainsString('[[',
+            get_string($links['core_files']->get_summary(), 'customcertelement_tte'));
+    }
+
+    /**
+     * The reminder preference and the message that goes with it are declared.
+     */
+    public function test_the_metadata_declares_the_reminder_preference_and_the_message(): void {
+        $this->resetAfterTest();
+
+        $preferences = $this->declared(user_preference::class);
+        $this->assertArrayHasKey(notify_signers::PREFERENCE, $preferences);
+        $this->assertStringNotContainsString('[[',
+            get_string($preferences[notify_signers::PREFERENCE]->get_summary(), 'customcertelement_tte'));
+
+        $this->assertArrayHasKey('core_message', $this->declared(subsystem_link::class));
+    }
+
+    /**
+     * Builds an activity with a TTE element and one issued certificate per learner.
+     *
+     * @param int $learners how many learners hold a certificate
+     * @return stdClass context, elementid, learnerids and issueids (learner id => issue id)
+     */
+    protected function build_activity(int $learners = 2): stdClass {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+        $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
+        $context = \context_module::instance($customcert->cmid);
+        $template = $DB->get_record('customcert_templates', ['contextid' => $context->id], '*', MUST_EXIST);
+
+        $pageid = $DB->insert_record('customcert_pages', (object) [
+            'templateid' => $template->id,
+            'width' => 210,
+            'height' => 297,
+            'leftmargin' => 0,
+            'rightmargin' => 0,
+            'sequence' => 1,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        $elementid = (int) $DB->insert_record('customcert_elements', (object) [
+            'pageid' => $pageid,
+            'name' => 'TTE',
+            'element' => 'tte',
+            'data' => json_encode(['nik' => '3175000000000001', 'tampilan' => 'invisible']),
+            'posx' => 0,
+            'posy' => 0,
+            'width' => 30,
+            'refpoint' => 0,
+            'alignment' => 'L',
+            'sequence' => 1,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        $issues = [];
+        for ($i = 0; $i < $learners; $i++) {
+            $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+            $issues[(int) $learner->id] = (int) $DB->insert_record('customcert_issues', (object) [
+                'customcertid' => $customcert->id,
+                'userid' => $learner->id,
+                'code' => \mod_customcert\certificate::generate_code(),
+                'emailed' => 0,
+                'timecreated' => time(),
+            ]);
+        }
+
+        return (object) [
+            'context' => $context,
+            'elementid' => $elementid,
+            'issues' => $issues,
+        ];
+    }
+
+    /**
+     * Stores a part-signed document for every issue of a fixture.
+     *
+     * @param stdClass $fixture from build_activity()
+     */
+    protected function store_documents(stdClass $fixture): void {
+        foreach ($fixture->issues as $issueid) {
+            signed_store::store($fixture->context, $issueid, 'certificate.pdf', '%PDF-1.4 partial ' . $issueid);
+        }
+    }
+
+    /**
+     * A learner's activity context is reported from the document kept for them.
+     *
+     * Nothing else would report it: this provider's other query only knows signing
+     * officials, and mod_customcert's provider has no idea this file area exists.
+     */
+    public function test_a_learners_context_is_found_from_their_stored_document(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $fixture = $this->build_activity(2);
+        $learnerids = array_keys($fixture->issues);
+        signed_store::store($fixture->context, $fixture->issues[$learnerids[0]], 'certificate.pdf', '%PDF-1.4 one');
+
+        // assertEquals, not assertSame: contextlist_base keeps what the database handed
+        // back, and Moodle's drivers hand integers back as strings.
+        $this->assertEquals([$fixture->context->id],
+            provider::get_contexts_for_userid($learnerids[0])->get_contextids());
+        // The second learner holds an issue but no document, so there is nothing of
+        // theirs here and no context to report.
+        $this->assertSame([], provider::get_contexts_for_userid($learnerids[1])->get_contextids());
+    }
+
+    /**
+     * Both the official and the learners are listed as holding data in the context.
+     */
+    public function test_users_in_context_covers_learners_with_a_document(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $fixture = $this->build_activity(2);
+        $official = $this->getDataGenerator()->create_user();
+        signer_store::ensure_row($fixture->elementid);
+        signer_store::set_signer_user($fixture->elementid, (int) $official->id);
+        $this->store_documents($fixture);
+
+        $userlist = new \core_privacy\local\request\userlist($fixture->context, 'customcertelement_tte');
+        provider::get_users_in_context($userlist);
+
+        $found = array_map('intval', $userlist->get_userids());
+        sort($found);
+        $expected = array_merge([(int) $official->id], array_keys($fixture->issues));
+        sort($expected);
+        $this->assertSame($expected, $found);
+    }
+
+    /**
+     * Erasing a learner removes the part-signed document kept for them, and only theirs.
+     */
+    public function test_deleting_a_user_removes_their_partially_signed_documents(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $fixture = $this->build_activity(2);
+        $this->store_documents($fixture);
+        $learnerids = array_keys($fixture->issues);
+
+        $this->assertNotNull(signed_store::get($fixture->context, $fixture->issues[$learnerids[0]]));
+
+        provider::delete_data_for_user(new approved_contextlist(
+            \core_user::get_user($learnerids[0]), 'customcertelement_tte', [$fixture->context->id]));
+
+        $this->assertNull(signed_store::get($fixture->context, $fixture->issues[$learnerids[0]]));
+        $this->assertNotNull(signed_store::get($fixture->context, $fixture->issues[$learnerids[1]]));
+    }
+
+    /**
+     * Erasing the named users in a context removes their documents and nobody else's.
+     */
+    public function test_deleting_named_users_removes_only_their_documents(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $fixture = $this->build_activity(3);
+        $this->store_documents($fixture);
+        $learnerids = array_keys($fixture->issues);
+
+        provider::delete_data_for_users(new approved_userlist(
+            $fixture->context, 'customcertelement_tte', [$learnerids[0], $learnerids[2]]));
+
+        $this->assertNull(signed_store::get($fixture->context, $fixture->issues[$learnerids[0]]));
+        $this->assertNotNull(signed_store::get($fixture->context, $fixture->issues[$learnerids[1]]));
+        $this->assertNull(signed_store::get($fixture->context, $fixture->issues[$learnerids[2]]));
+    }
+
+    /**
+     * Clearing the whole context takes every stored document with it.
+     */
+    public function test_clearing_a_context_removes_every_stored_document(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $fixture = $this->build_activity(3);
+        $this->store_documents($fixture);
+
+        provider::delete_data_for_all_users_in_context($fixture->context);
+
+        foreach ($fixture->issues as $issueid) {
+            $this->assertNull(signed_store::get($fixture->context, $issueid));
+        }
+    }
+
+    /**
+     * A learner's stored certificate is handed back in their export.
+     */
+    public function test_exporting_a_user_hands_back_their_stored_certificate(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        writer::reset();
+        $fixture = $this->build_activity(1);
+        $this->store_documents($fixture);
+        $learnerid = array_key_first($fixture->issues);
+
+        provider::export_user_data(new approved_contextlist(
+            \core_user::get_user($learnerid), 'customcertelement_tte', [$fixture->context->id]));
+
+        $this->assertTrue(writer::with_context($fixture->context)->has_any_data());
+    }
+
+    /**
+     * The reminder bookkeeping is exported, and erased with the official's data.
+     */
+    public function test_the_reminder_preference_is_exported_and_erased(): void {
+        $this->resetAfterTest();
+
+        writer::reset();
+        $user = $this->getDataGenerator()->create_user();
+        $elementid = $this->build_element();
+        signer_store::set_signer_user($elementid, (int) $user->id);
+        set_user_preference(notify_signers::PREFERENCE, '1700000000:12', $user->id);
+
+        provider::export_user_preferences((int) $user->id);
+        $this->assertNotEmpty(writer::with_context(context_system::instance())->get_user_preferences(
+            'customcertelement_tte'));
+
+        provider::delete_data_for_user(new approved_contextlist(
+            $user, 'customcertelement_tte', [context_system::instance()->id]));
+
+        $this->assertNull(get_user_preferences(notify_signers::PREFERENCE, null, $user->id));
     }
 }
