@@ -47,6 +47,7 @@ $string['signeruserfound'] = 'Akun ditemukan: {$a}';
 $string['signeruserguest'] = 'Akun tamu tidak dapat menjadi pejabat penanda tangan.';
 $string['signeruserlocked'] = 'Akun penanda tangan tidak dapat diubah karena sebuah passphrase sudah diterima untuk akun ini: {$a}. Apabila pejabat lain yang harus menandatangani, gunakan \'Lepaskan akun penanda tangan\' pada panel status passphrase di bawah - setelah itu akunnya dapat diubah, dan pejabat berikutnya membuktikan passphrase-nya sendiri.';
 $string['signeruserrelease'] = 'Lepaskan akun penanda tangan';
+$string['signeruserreleaseconfirm'] = 'Lepaskan akun penanda tangan pada elemen ini? Catatan bahwa sebuah passphrase pernah diterima untuk elemen ini akan dibuang dan tautan baru diterbitkan, sehingga pejabat harus memasukkan passphrase-nya lagi. Sesi penandatanganan yang sedang berjalan akan berhenti menandatangani elemen ini. Sertifikat yang sudah tertandatangani tidak terpengaruh.';
 $string['signeruserreleased'] = 'Akun penanda tangan telah dilepaskan. Akunnya dapat diubah sekarang, dan tautan baru telah diterbitkan; pejabat berikutnya harus memasukkan passphrase-nya sendiri.';
 $string['signeruserlookupratelimited'] = 'Terlalu banyak akun yang dicari dari sini dalam satu jam terakhir. Mohon tunggu sebentar lalu coba lagi.';
 $string['signerusernotset'] = 'Akun penanda tangan belum ditetapkan. Tautan passphrase tidak akan terbuka untuk siapa pun sampai akunnya ditetapkan.';

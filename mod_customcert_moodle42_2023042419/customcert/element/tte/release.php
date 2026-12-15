@@ -31,6 +31,13 @@
  * It stores nothing and reveals nothing. All it does is forget that a passphrase was
  * accepted here and issue a fresh link, so whoever signs next supplies their own.
  *
+ * It asks first. regenerate.php acts on a GET with a sesskey, and that is fine for
+ * rotating a token, but this discards a verification: a browser prefetching the link in
+ * the rendered form, or a security suite following it, would void it mid-session, and
+ * every certificate left in a running signing loop would then fail with
+ * 'signernotverified' - one line per learner in the official's results list, for
+ * something nobody clicked.
+ *
  * @package    customcertelement_tte
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
@@ -38,6 +45,7 @@
 require_once(__DIR__ . '/../../../../config.php');
 
 $elementid = required_param('elementid', PARAM_INT);
+$confirm = optional_param('confirm', 0, PARAM_BOOL);
 
 require_login();
 require_sesskey();
@@ -53,15 +61,33 @@ $template = new \mod_customcert\template($templaterecord);
 // operator's undo, not theirs.
 $template->require_manage();
 
-// Keeps the account bound and only unfreezes the field, so an element whose official
-// has gone is repairable rather than anonymous: clearing the binding here would turn
-// "the wrong person" into "nobody", and nobody is the one state no link opens for.
-\customcertelement_tte\signer_store::invalidate($elementid);
-
 $returnurl = new moodle_url('/mod/customcert/edit_element.php', [
     'tid' => $template->get_id(),
     'id' => $elementid,
     'action' => 'edit',
 ]);
+
+// Nothing has been changed yet at this point, so a prefetch of the link in the form
+// reaches this page and no further.
+if (!$confirm) {
+    $PAGE->set_url('/mod/customcert/element/tte/release.php', ['elementid' => $elementid]);
+    $PAGE->set_context($template->get_context());
+    $PAGE->set_title(get_string('signeruserrelease', 'customcertelement_tte'));
+    $PAGE->set_heading(get_string('signeruserrelease', 'customcertelement_tte'));
+
+    echo $OUTPUT->header();
+    echo $OUTPUT->confirm(
+        get_string('signeruserreleaseconfirm', 'customcertelement_tte'),
+        new moodle_url('/mod/customcert/element/tte/release.php',
+            ['elementid' => $elementid, 'confirm' => 1, 'sesskey' => sesskey()]),
+        $returnurl);
+    echo $OUTPUT->footer();
+    exit;
+}
+
+// Keeps the account bound and only unfreezes the field, so an element whose official
+// has gone is repairable rather than anonymous: clearing the binding here would turn
+// "the wrong person" into "nobody", and nobody is the one state no link opens for.
+\customcertelement_tte\signer_store::invalidate($elementid);
 
 redirect($returnurl, get_string('signeruserreleased', 'customcertelement_tte'));

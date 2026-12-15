@@ -43,6 +43,7 @@ $string['signeruserfound'] = 'Account found: {$a}';
 $string['signeruserguest'] = 'The guest account cannot be a signing official.';
 $string['signeruserlocked'] = 'The signing account is fixed because a passphrase has already been accepted for it: {$a}. If a different official must sign, use \'Release the signing account\' on the passphrase status panel below - the account can then be changed, and whoever signs next proves their own passphrase.';
 $string['signeruserrelease'] = 'Release the signing account';
+$string['signeruserreleaseconfirm'] = 'Release the signing account on this element? The record that a passphrase was accepted for it is discarded and a new link is issued, so the official has to supply their passphrase again. Any signing session running right now will stop signing this element. Certificates already signed are not affected.';
 $string['signeruserreleased'] = 'The signing account has been released. It can be changed now, and a fresh link has been issued; whoever signs next has to supply their own passphrase.';
 $string['signeruserlookupratelimited'] = 'Too many accounts have been looked up from here in the last hour. Please wait a little and try again.';
 $string['signerusernotset'] = 'No signing account has been set yet. The passphrase link will not open for anyone until one is.';
