@@ -113,6 +113,7 @@ $string['reason_signinginprogress'] = 'This certificate is being signed right no
 $string['reason_toomanyfailures'] = 'Too many signing attempts have failed on this signature within the last hour, so signing with it is paused for the rest of the hour. This says nothing about your passphrase. Wait until the hour is up and open this page again; nothing already signed is affected.';
 $string['redaksi'] = 'Redaksi';
 $string['redaksi_help'] = 'The introductory message shown to the signing official on the passphrase page, explaining what they are being asked to sign. Leave blank to show no message.';
+$string['taskunboundbacklog'] = '{$a->certificates} certificate(s) are waiting behind {$a->elements} signing element(s) that have no signing account set. Nobody can sign them and no official is told about them until an account is set on each of those elements.';
 $string['reminderdays'] = 'Days between reminders to signing officials';
 $string['reminderdays_desc'] = 'A signing official is messaged as soon as their queue holds more certificates than the last message counted. If nothing new has arrived, they are reminded again only after this many days, for as long as certificates are still waiting. Values below 1 are ignored and 7 is used instead. When the message goes out each day is set in the scheduled task "Notify signing officials of waiting certificates".';
 $string['messageprovider:signerqueue'] = 'Certificates waiting for your signature';

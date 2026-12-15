@@ -66,6 +66,48 @@ class signing_queue {
     }
 
     /**
+     * Counts the certificates stranded behind signing elements with no account bound.
+     *
+     * officials() can only start from a signer row that names somebody, so an element
+     * with no account bound to it produces no official, no queue and no message. The
+     * learners on that template sit on a PREVIEW for ever and their mail is held
+     * indefinitely, while every run of the notify task looks perfectly healthy and
+     * nothing anywhere names the cause. This is what lets the task name it.
+     *
+     * The order gate is deliberately not applied. A certificate queued behind an
+     * unbound element is stranded whether or not its own turn has come, and an element
+     * whose predecessor is unbound would otherwise be reported as nothing at all.
+     *
+     * @return \stdClass elements (how many are unbound) and certificates (how many wait behind them)
+     */
+    public static function unbound_backlog(): \stdClass {
+        global $DB;
+
+        $row = $DB->get_record_sql(
+            "SELECT COUNT(DISTINCT ce.id) AS elements, COUNT(1) AS certificates
+               FROM {customcert_issues} ci
+               JOIN {customcert} c ON ci.customcertid = c.id
+               JOIN {customcert_templates} ct ON c.templateid = ct.id
+               JOIN {customcert_pages} cp ON cp.templateid = ct.id
+               JOIN {customcert_elements} ce ON ce.pageid = cp.id AND ce.element = :element
+               JOIN {user} u ON ci.userid = u.id
+          LEFT JOIN {" . signer_store::TABLE . "} s ON s.elementid = ce.id
+              WHERE u.deleted = 0
+                AND (s.id IS NULL OR s.userid IS NULL)
+                AND NOT EXISTS (SELECT 1
+                                  FROM {" . signature_log::TABLE . "} sig
+                                 WHERE sig.issueid = ci.id AND sig.elementid = ce.id
+                                       AND sig.status = :signedstatus)",
+            ['element' => 'tte', 'signedstatus' => signature_log::STATUS_SIGNED]
+        );
+
+        return (object) [
+            'elements' => $row ? (int) $row->elements : 0,
+            'certificates' => $row ? (int) $row->certificates : 0,
+        ];
+    }
+
+    /**
      * Lists the activities that have certificates waiting for an official.
      *
      * @param int $userid the signing official's Moodle account

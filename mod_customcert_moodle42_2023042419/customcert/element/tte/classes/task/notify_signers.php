@@ -76,6 +76,19 @@ class notify_signers extends \core\task\scheduled_task {
 
         // The only line that tells an admin running this by hand what happened.
         mtrace('customcertelement_tte: ' . count($officials) . ' signing official(s) considered, ' . $sent . ' message(s) sent.');
+
+        // Outside the loop, like the line above it, because it is about elements no
+        // official is reached through: an element with no account bound produces no
+        // official to iterate over, which is exactly why nothing named this before.
+        // Without it a template whose signing account was never set looks, from cron,
+        // identical to one with nothing to do - while every learner on it waits on a
+        // PREVIEW and every one of their emails is held for a signature that can never
+        // arrive.
+        $unbound = signing_queue::unbound_backlog();
+        if ($unbound->certificates > 0) {
+            mtrace('customcertelement_tte: ' . get_string('taskunboundbacklog',
+                'customcertelement_tte', $unbound));
+        }
     }
 
     /**

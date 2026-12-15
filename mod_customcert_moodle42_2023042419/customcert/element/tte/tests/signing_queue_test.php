@@ -266,4 +266,34 @@ final class signing_queue_test extends advanced_testcase {
         $this->assertSame(0, signing_queue::count_for_user($me->id));
         $this->assertFalse(signing_queue::may_sign($me->id, $a->issueids[0], $a->elementids[0]));
     }
+
+    /**
+     * An element with no account bound strands its learners, and that can be counted.
+     *
+     * The queue methods above are all per-official, and an unbound element has no
+     * official - which is exactly why nothing named this before. Every learner on such a
+     * template waits on a PREVIEW indefinitely while cron looks healthy.
+     */
+    public function test_the_backlog_behind_an_unbound_element_can_be_counted(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $official = $this->getDataGenerator()->create_user();
+
+        $this->assertSame(0, signing_queue::unbound_backlog()->certificates);
+
+        $bound = $this->build_activity($course, 'Bound', [$official->id], 4);
+        $this->assertSame(0, signing_queue::unbound_backlog()->certificates);
+
+        $unbound = $this->build_activity($course, 'Unbound', [null], 3);
+        $backlog = signing_queue::unbound_backlog();
+        $this->assertSame(1, $backlog->elements);
+        $this->assertSame(3, $backlog->certificates);
+
+        // Binding it empties the backlog without anything else changing.
+        signer_store::set_signer_user($unbound->elementids[0], (int) $official->id);
+        $this->assertSame(0, signing_queue::unbound_backlog()->elements);
+        $this->assertSame(0, signing_queue::unbound_backlog()->certificates);
+        $this->assertSame(7, signing_queue::count_for_user((int) $official->id));
+        $this->assertNotEmpty($bound->issueids);
+    }
 }
