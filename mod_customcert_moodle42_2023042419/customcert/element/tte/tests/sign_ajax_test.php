@@ -158,8 +158,8 @@ final class sign_ajax_test extends advanced_testcase {
         $fixture = $this->build_queue(3);
         $before = signer_store::attempts_left($fixture->signerrowid);
 
-        // What sign.php does when verify_passphrase() throws: count the attempt, show
-        // what is left, and start no loop.
+        // What the endpoint's verify action does when verify_passphrase() throws: count
+        // the attempt, answer with what is left, and start no loop.
         signer_store::record_failed_attempt($fixture->signerrowid, 'passphraserejected');
 
         $this->assertSame($before - 1, signer_store::attempts_left($fixture->signerrowid));

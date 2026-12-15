@@ -16,12 +16,14 @@
 /**
  * Walks a signing official's queue, one certificate per request.
  *
- * The passphrase lives in one closure variable here and nowhere else. It is never
- * written to sessionStorage, localStorage, a cookie, a URL, the DOM or any variable
- * that outlives this page: BSrE forbids any mechanism at all for keeping it, and a
+ * The passphrase is read from the field the official typed it into and lives in one
+ * closure variable here. It never comes from the server and never goes back into the
+ * page: it is sent in the body of each request and nowhere else. It is not written to
+ * sessionStorage, localStorage, a cookie, a URL, an element's value or any variable
+ * that outlives this page - BSrE forbids any mechanism at all for keeping it, and a
  * loop that signs three hundred certificates needs it three hundred times, so it is
- * re-sent in the body of each request instead of being stashed once. Closing the tab
- * ends it; what has been signed by then is signed and the rest stay queued.
+ * re-sent rather than stashed once. Closing the tab ends the session; what has been
+ * signed by then is signed, the rest stay queued, and the official types it again.
  *
  * @module     customcertelement_tte/signing_session
  * @copyright  2026 LIMAS Diklat
@@ -38,26 +40,21 @@ define([], function() {
     return {
 
         /**
-         * Starts the loop over this official's queue.
+         * Takes the form over and waits for the official to supply their passphrase.
          *
-         * @param {Object} config endpoint, sesskey, passphrase, items, reasons and strings
+         * @param {Object} config endpoint, sesskey, items, form ids, reasons and strings
          */
         init: function(config) {
-            // Lifted straight out of the configuration object and into this closure, so
-            // nothing that the rest of the page can reach still holds it.
-            var passphrase = config.passphrase;
-            config.passphrase = null;
-
-            var queue = config.items.slice();
-            var total = queue.length;
-            var attempts = {};
-            var signed = 0;
-            var failed = 0;
-            var deferred = 0;
-
+            var form = document.getElementById(config.formid);
+            var input = document.getElementById(config.inputid);
             var progress = document.getElementById('tte-signing-progress');
             var status = document.getElementById('tte-signing-status');
             var results = document.getElementById('tte-signing-results');
+            var running = false;
+
+            if (!form || !input || !config.items.length) {
+                return;
+            }
 
             /**
              * Fills {token} placeholders in a server-side string.
@@ -75,19 +72,7 @@ define([], function() {
             };
 
             /**
-             * Shows how far the loop has got.
-             */
-            var render = function() {
-                if (progress) {
-                    progress.textContent = fill(config.strings.progress, {
-                        done: signed + failed + deferred,
-                        total: total
-                    });
-                }
-            };
-
-            /**
-             * Says, in words, what the loop is doing right now.
+             * Says, in words, what the session is doing right now.
              *
              * @param {String} text
              */
@@ -95,24 +80,6 @@ define([], function() {
                 if (status) {
                     status.textContent = text;
                 }
-            };
-
-            /**
-             * Adds one line about a certificate that was not signed.
-             *
-             * @param {Object} item the queued certificate
-             * @param {String} reason the message for the official
-             */
-            var note = function(item, reason) {
-                if (!results) {
-                    return;
-                }
-                var line = document.createElement('li');
-                line.textContent = fill(config.strings.itemfailed, {
-                    learnername: item.learnername,
-                    reason: reason
-                });
-                results.appendChild(line);
             };
 
             /**
@@ -126,20 +93,22 @@ define([], function() {
             };
 
             /**
-             * Asks the server to sign one certificate.
+             * Sends one request, with the passphrase in the body and only in the body.
              *
-             * The passphrase goes in the body and only in the body: never in the URL,
-             * which a web server writes to its access log.
+             * Never in the URL: a query string is written to the web server's access
+             * log, and that log outlives everything this module is careful about.
              *
-             * @param {Object} item the queued certificate
-             * @return {Promise} the server's answer
+             * @param {Object} fields what this request is about
+             * @param {String} passphrase the passphrase, for this one request
+             * @return {Promise} the server's answer, parsed
              */
-            var sign = function(item) {
+            var post = function(fields, passphrase) {
                 var body = new FormData();
                 body.append('sesskey', config.sesskey);
-                body.append('issueid', item.issueid);
-                body.append('elementid', item.elementid);
                 body.append('passphrase', passphrase);
+                Object.keys(fields).forEach(function(key) {
+                    body.append(key, fields[key]);
+                });
 
                 return fetch(config.endpoint, {
                     method: 'POST',
@@ -151,87 +120,186 @@ define([], function() {
             };
 
             /**
-             * Everything is done: the passphrase goes, and the tally is shown.
+             * Walks the queue, one certificate per request, and then forgets everything.
+             *
+             * @param {String} accepted the passphrase the service has just accepted
              */
-            var finish = function() {
-                // The one copy of it, gone the moment it is no longer needed. Nothing
-                // else on this page ever held it.
-                passphrase = null;
+            var runQueue = function(accepted) {
+                // The one copy of it from here on; the caller drops its own.
+                var passphrase = accepted;
+                var queue = config.items.slice();
+                var total = queue.length;
+                var attempts = {};
+                var signed = 0;
+                var failed = 0;
+                var deferred = 0;
+
+                /**
+                 * Shows how far the loop has got.
+                 */
+                var render = function() {
+                    if (progress) {
+                        progress.textContent = fill(config.strings.progress, {
+                            done: signed + failed + deferred,
+                            total: total
+                        });
+                    }
+                };
+
+                /**
+                 * Adds one line about a certificate that was not signed.
+                 *
+                 * @param {Object} item the queued certificate
+                 * @param {String} reason the message for the official
+                 */
+                var note = function(item, reason) {
+                    if (!results) {
+                        return;
+                    }
+                    var line = document.createElement('li');
+                    line.textContent = fill(config.strings.itemfailed, {
+                        learnername: item.learnername,
+                        reason: reason
+                    });
+                    results.appendChild(line);
+                };
+
+                /**
+                 * Everything is done: the passphrase goes, and the tally is shown.
+                 */
+                var finish = function() {
+                    passphrase = null;
+
+                    render();
+                    say(fill(config.strings.summary, {
+                        signed: signed,
+                        failed: failed,
+                        pending: deferred
+                    }) + ' ' + config.strings.done);
+                };
+
+                /**
+                 * Takes the next certificate off the queue, or finishes.
+                 */
+                var next = function() {
+                    if (!queue.length) {
+                        finish();
+                        return;
+                    }
+
+                    var item = queue[0];
+                    post({issueid: item.issueid, elementid: item.elementid, action: 'sign'}, passphrase)
+                        .then(function(result) {
+                            if (result && result.signed) {
+                                queue.shift();
+                                signed++;
+                                render();
+                                next();
+                                return;
+                            }
+
+                            var reason = result ? result.reason : null;
+
+                            // The one answer of the set that means try again rather than
+                            // stop: another request is signing this very certificate, so
+                            // it is still this official's and must not be struck off.
+                            if (reason === config.retryreason) {
+                                var key = item.issueid + '_' + item.elementid;
+                                attempts[key] = (attempts[key] || 0) + 1;
+                                say(config.strings.waiting);
+
+                                if (attempts[key] <= MAX_RETRIES) {
+                                    window.setTimeout(next, RETRY_DELAY);
+                                    return;
+                                }
+
+                                // Still held after several tries. It stays signable, so it
+                                // is not counted as a failure - it is left in the queue for
+                                // the next session, and the loop moves on to the rest.
+                                queue.shift();
+                                deferred++;
+                                note(item, explain(reason));
+                                render();
+                                next();
+                                return;
+                            }
+
+                            // Every other code means stop asking about this one in this pass.
+                            queue.shift();
+                            failed++;
+                            note(item, explain(reason));
+                            render();
+                            next();
+                        }).catch(function() {
+                            // The site could not be reached, or answered something that is
+                            // not the JSON this endpoint sends. Nothing is known about
+                            // whether it signed, so the certificate is left alone: the
+                            // server decides that when it is asked again.
+                            queue.shift();
+                            failed++;
+                            note(item, config.strings.networkfailed);
+                            render();
+                            next();
+                        });
+                };
 
                 render();
-                say(fill(config.strings.summary, {
-                    signed: signed,
-                    failed: failed,
-                    pending: deferred
-                }) + ' ' + config.strings.done);
+                next();
             };
 
             /**
-             * Takes the next certificate off the queue, or finishes.
+             * Reads the field, has the service check what is in it, and starts the loop.
              */
-            var next = function() {
-                if (!queue.length) {
-                    finish();
+            var start = function() {
+                if (running) {
                     return;
                 }
 
-                var item = queue[0];
-                sign(item).then(function(result) {
-                    if (result && result.signed) {
-                        queue.shift();
-                        signed++;
-                        render();
-                        next();
-                        return;
-                    }
+                var passphrase = input.value;
 
-                    var reason = result ? result.reason : null;
+                // Out of the field the moment it has been read. From here it exists only
+                // as an argument on its way into a request body.
+                input.value = '';
 
-                    // The one answer of the set that means try again rather than stop:
-                    // another request is signing this very certificate, so it is still
-                    // this official's to sign and must not be struck off the queue.
-                    if (reason === config.retryreason) {
-                        var key = item.issueid + '_' + item.elementid;
-                        attempts[key] = (attempts[key] || 0) + 1;
-                        say(config.strings.waiting);
+                if (!passphrase) {
+                    return;
+                }
 
-                        if (attempts[key] <= MAX_RETRIES) {
-                            window.setTimeout(next, RETRY_DELAY);
+                running = true;
+                say(config.strings.verifying);
+
+                // Checked once, before the loop: a passphrase the service will turn down
+                // must not be tried against three hundred certificates, because each try
+                // spends one of the attempts this official's link has left.
+                post({elementid: config.items[0].elementid, action: 'verify'}, passphrase)
+                    .then(function(answer) {
+                        if (!answer || !answer.verified) {
+                            // Still the official's to correct: the field comes back and
+                            // this copy is dropped.
+                            passphrase = null;
+                            running = false;
+                            say(answer && answer.message ? answer.message : config.strings.networkfailed);
                             return;
                         }
 
-                        // Still held after several tries. It stays signable, so it is not
-                        // counted as a failure - it is simply left in the queue for the
-                        // next session, and the loop moves on to the rest.
-                        queue.shift();
-                        deferred++;
-                        note(item, explain(reason));
-                        render();
-                        next();
-                        return;
-                    }
-
-                    // Every other code means stop asking about this one in this pass.
-                    queue.shift();
-                    failed++;
-                    note(item, explain(reason));
-                    render();
-                    next();
-                }).catch(function() {
-                    // The site could not be reached, or answered something that is not
-                    // the JSON this endpoint sends. Nothing is known about whether it
-                    // signed, so the certificate is left alone: the server decides that
-                    // when it is asked again.
-                    queue.shift();
-                    failed++;
-                    note(item, config.strings.networkfailed);
-                    render();
-                    next();
-                });
+                        // No second submit for a session that is already running.
+                        form.style.display = 'none';
+                        say(config.strings.verified);
+                        runQueue(passphrase);
+                        passphrase = null;
+                    }).catch(function() {
+                        passphrase = null;
+                        running = false;
+                        say(config.strings.networkfailed);
+                    });
             };
 
-            render();
-            next();
+            form.addEventListener('submit', function(event) {
+                // The value stays in the browser: the post that would carry it to a page
+                // the server then renders never happens.
+                event.preventDefault();
+                start();
+            });
         }
     };
 });

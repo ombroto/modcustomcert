@@ -41,6 +41,12 @@ require_once($CFG->libdir . '/formslib.php');
  */
 class signing_form extends \moodleform {
 
+    /** @var string the form's id, so the module can take its submit over. */
+    const FORM_ID = 'tte-signing-form';
+
+    /** @var string the passphrase field's id, which is the only place the value lives. */
+    const INPUT_ID = 'id_passphrase';
+
     /**
      * Form definition.
      */
@@ -50,7 +56,11 @@ class signing_form extends \moodleform {
         // The passphrase belongs to the official's electronic certificate and has no
         // business being kept by a browser. Core rewrites 'off' to 'new-password' on the
         // field below, but leaves the form element itself alone.
-        $mform->updateAttributes(['autocomplete' => 'off']);
+        //
+        // The id is fixed because the module hangs its own submit handler on this form:
+        // the value typed here is read in the browser and sent by fetch, and the normal
+        // post that would carry it into a page the server then renders never happens.
+        $mform->updateAttributes(['autocomplete' => 'off', 'id' => self::FORM_ID]);
 
         // Carried through the post so the official lands back on the activity they were
         // filtering by, rather than on the whole queue.
