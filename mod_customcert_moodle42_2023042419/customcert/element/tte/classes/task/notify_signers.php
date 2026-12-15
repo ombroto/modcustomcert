@@ -61,14 +61,21 @@ class notify_signers extends \core\task\scheduled_task {
         $remindafter = notice_policy::remind_after_seconds(
             (int) get_config('customcertelement_tte', 'reminderdays'));
 
-        foreach (signing_queue::officials() as $userid) {
+        $officials = signing_queue::officials();
+        $sent = 0;
+        foreach ($officials as $userid) {
             // One official's failure must not leave the others unmessaged.
             try {
-                $this->notify($userid, $now, $remindafter);
+                if ($this->notify($userid, $now, $remindafter)) {
+                    $sent++;
+                }
             } catch (\Throwable $e) {
                 mtrace('customcertelement_tte: could not process the queue of user ' . $userid . ': ' . $e->getMessage());
             }
         }
+
+        // The only line that tells an admin running this by hand what happened.
+        mtrace('customcertelement_tte: ' . count($officials) . ' signing official(s) considered, ' . $sent . ' message(s) sent.');
     }
 
     /**
@@ -77,8 +84,9 @@ class notify_signers extends \core\task\scheduled_task {
      * @param int $userid the signing official's Moodle account
      * @param int $now the current time
      * @param int $remindafter seconds between reminders
+     * @return bool whether a message was sent
      */
-    protected function notify(int $userid, int $now, int $remindafter): void {
+    protected function notify(int $userid, int $now, int $remindafter): bool {
         // The same path sign.php walks, so the count is what the official will find
         // there: the order gate applies, deleted learners are not counted.
         $activities = signing_queue::activities_for_user($userid);
@@ -89,7 +97,7 @@ class notify_signers extends \core\task\scheduled_task {
 
         $user = \core_user::get_user($userid);
         if (!$user || $user->deleted || $user->suspended) {
-            return;
+            return false;
         }
 
         $stored = get_user_preferences(self::PREFERENCE, null, $userid);
@@ -98,7 +106,7 @@ class notify_signers extends \core\task\scheduled_task {
 
         if ($decision['send'] && !message_send($this->build_message($user, $activities, $count))) {
             // Not delivered: leave the record alone so the next run tries again.
-            return;
+            return false;
         }
 
         if ($decision['state'] === null) {
@@ -108,6 +116,8 @@ class notify_signers extends \core\task\scheduled_task {
         } else if (notice_policy::format($decision['state']) !== $stored) {
             set_user_preference(self::PREFERENCE, notice_policy::format($decision['state']), $userid);
         }
+
+        return $decision['send'];
     }
 
     /**
