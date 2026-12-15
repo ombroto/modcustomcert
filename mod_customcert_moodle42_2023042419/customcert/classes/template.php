@@ -295,10 +295,10 @@ class template {
      *        what it renders is about to become the legally signed document and a
      *        watermark stamped on it now would be signed into it forever. $preview stays
      *        false so the TTE elements render for real instead of their placeholder.
+     *        Refused unless $return is true: these bytes may never be streamed out.
      * @param int|null $issueid the issue being rendered, when the caller already knows
      *        which one it is. Left out, the learner's newest issue is the one answered for,
      *        which is what the learner's own download has always done.
-     *        Refused unless $return is true: these bytes may never be streamed out.
      * @return string|void Can return the PDF in string format if specified.
      */
     public function generate_pdf(bool $preview = false, ?int $userid = null, bool $return = false,
