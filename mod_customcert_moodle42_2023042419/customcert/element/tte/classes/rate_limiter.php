@@ -48,6 +48,9 @@ class rate_limiter {
     /** @var int refusals logged per token per hour before the log stops being written. */
     const DENIALS_LOGGED_PER_HOUR = 5;
 
+    /** @var int failed signing outcomes allowed per element per hour before signing stops. */
+    const SIGN_FAILURES_PER_HOUR = 10;
+
     /**
      * Records a preview request and says whether it may go ahead.
      *
@@ -89,6 +92,56 @@ class rate_limiter {
         $used = (int) $cache->get($key);
 
         if ($used >= self::LOOKUPS_PER_HOUR) {
+            return false;
+        }
+
+        $cache->set($key, $used + 1);
+
+        return true;
+    }
+
+    /**
+     * Says whether an element has already had its share of failed signing for this hour.
+     *
+     * Read before a signing operation is spent, so a request arriving after the ceiling
+     * has been reached is refused for free rather than refused by the service. It only
+     * reads; the counting is allow_sign_failure()'s job, so asking this question never
+     * costs an element part of its own allowance.
+     *
+     * @param int $elementid the TTE element being signed as
+     * @return bool true when nothing more may be signed on this element until the hour rolls
+     */
+    public static function sign_failures_exhausted(int $elementid): bool {
+        $cache = \cache::make('customcertelement_tte', 'signfailurerate');
+
+        return (int) $cache->get((string) $elementid) >= self::SIGN_FAILURES_PER_HOUR;
+    }
+
+    /**
+     * Records one failed signing outcome on an element and says whether signing may go on.
+     *
+     * This meters the channel instead of judging the cause, and that is deliberate. The
+     * codes the service returns cannot tell a wrong passphrase from a service that is
+     * down, so counting a failure against the official's permanent attempts budget would
+     * lock honest officials out of their own queue for the length of a service outage.
+     * This ceiling is a different thing: it is per element, it is hourly, it clears
+     * itself, and it touches nobody's attempts. What it stops is a channel that answers
+     * "no" over and over from being walked a few hundred times, because every one of
+     * those answers can cost the service a real signing operation.
+     *
+     * Every failed outcome counts, whatever the reason code said - reading the code is the
+     * thing that cannot be done safely here.
+     *
+     * @param int $elementid the TTE element being signed as
+     * @return bool false when this element has now had its share for the hour
+     */
+    public static function allow_sign_failure(int $elementid): bool {
+        $cache = \cache::make('customcertelement_tte', 'signfailurerate');
+
+        $key = (string) $elementid;
+        $used = (int) $cache->get($key);
+
+        if ($used >= self::SIGN_FAILURES_PER_HOUR) {
             return false;
         }
 

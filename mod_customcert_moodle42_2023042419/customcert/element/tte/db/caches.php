@@ -50,4 +50,14 @@ $definitions = [
         'simpledata' => true,
         'ttl' => 3600,
     ],
+    // Counts how many signing attempts have failed on each element this hour, so a
+    // channel that keeps answering "no" cannot be walked through a few hundred paid
+    // signing operations. Keyed by element id and holding a count: nothing about the
+    // passphrase, the reason or the official is in here, and it clears itself.
+    'signfailurerate' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 3600,
+    ],
 ];

@@ -114,6 +114,7 @@ $string['reason_predecessorunsigned'] = 'Pejabat yang berada lebih dahulu dalam 
 $string['reason_signernotbound'] = 'Sertifikat ini bukan bagian Anda untuk ditandatangani. Pastikan Anda masuk dengan akun yang menerima tautan penandatanganan.';
 $string['reason_signernotverified'] = 'Layanan penandatanganan belum menerima passphrase Anda. Ketik ulang pada halaman ini, dan mintalah tautan baru kepada administrator situs bila terus ditolak.';
 $string['reason_signinginprogress'] = 'Sertifikat ini sedang ditandatangani. Tunggu sebentar lalu coba lagi.';
+$string['reason_toomanyfailures'] = 'Terlalu banyak upaya penandatanganan gagal pada tanda tangan ini dalam satu jam terakhir, sehingga penandatanganan dengannya dijeda sampai jam tersebut berakhir. Hal ini tidak menyatakan apa pun tentang passphrase Anda. Tunggu sampai satu jam itu berakhir lalu buka lagi halaman ini; yang sudah ditandatangani tidak terpengaruh.';
 $string['redaksi'] = 'Redaksi';
 $string['redaksi_help'] = 'Pesan pengantar yang ditampilkan kepada pejabat penanda tangan pada halaman passphrase, yang menjelaskan apa yang diminta untuk ditandatangani. Kosongkan bila tidak ingin menampilkan pesan apa pun.';
 $string['reminderdays'] = 'Jarak hari antar pengingat untuk pejabat penanda tangan';

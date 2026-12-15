@@ -70,6 +70,9 @@ class signing_session {
     /** @var string another request is signing this element of this issue right now. */
     const REASON_SIGNING_IN_PROGRESS = 'signinginprogress';
 
+    /** @var string too much signing has failed on this element this hour; wait for the hour to roll. */
+    const REASON_TOO_MANY_FAILURES = 'toomanyfailures';
+
     /** @var string the lock factory that serialises signing one element of one issue. */
     const LOCK_TYPE = 'customcertelement_tte_sign';
 
@@ -86,6 +89,53 @@ class signing_session {
      * @return \stdClass signed (bool), complete (bool) and reason (an error code, or null)
      */
     public static function sign_one(int $userid, int $issueid, int $elementid, string $passphrase): \stdClass {
+        // The hourly ceiling, read before anything is rendered or sent. signing_request
+        // meters the verify channel by charging a refused passphrase to the official's
+        // attempts budget; nothing metered this one, so a wrong passphrase posted with
+        // action=sign was never counted anywhere and every repeat of it spent another
+        // real signing operation against the national service.
+        //
+        // It is metered here by channel and not by cause on purpose. The codes the
+        // service hands back cannot separate a wrong passphrase from a service that is
+        // down, so charging a failure to the official's permanent attempts would lock
+        // honest officials out of their own queue for the length of an outage. This
+        // ceiling charges the element instead, for one hour, and clears itself.
+        if (rate_limiter::sign_failures_exhausted($elementid)) {
+            return self::refused(self::REASON_TOO_MANY_FAILURES);
+        }
+
+        // static::, for the same reason the lock and the service call are reached that
+        // way: self:: does not late-static-bind, so a subclass standing in for the
+        // signing work would never be reached and a test built on one would be
+        // exercising the real thing while believing otherwise.
+        $result = static::attempt_sign($userid, $issueid, $elementid, $passphrase);
+
+        if (!$result->signed) {
+            // Every failed outcome, whatever the reason code was. Deciding which codes
+            // deserve to be counted would be reading the cause again, which is the one
+            // thing this cannot do safely - and a bypass that only works for some codes
+            // is still a bypass.
+            rate_limiter::allow_sign_failure($elementid);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Does the signing itself, once the hourly ceiling has let the request through.
+     *
+     * Split out from sign_one() so that the ceiling has exactly one place to read before
+     * the work and exactly one place to count after it. Every return in here is either a
+     * signature or a refusal, and sign_one() counts the refusals.
+     *
+     * @param int $userid the account asking to sign
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id of the TTE element to sign as
+     * @param string $passphrase the passphrase the official just typed
+     * @return \stdClass signed (bool), complete (bool) and reason (an error code, or null)
+     */
+    protected static function attempt_sign(int $userid, int $issueid, int $elementid,
+            string $passphrase): \stdClass {
         global $DB;
 
         // The gate first, before a single byte is rendered or read: this is the only

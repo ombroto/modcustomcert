@@ -110,6 +110,7 @@ $string['reason_predecessorunsigned'] = 'An official earlier in the signing orde
 $string['reason_signernotbound'] = 'This certificate is not yours to sign. Check that you are signed in with the account the signing link was issued to.';
 $string['reason_signernotverified'] = 'The signing service has not accepted your passphrase. Type it again on this page, and ask the site administrator for a new link if it keeps being refused.';
 $string['reason_signinginprogress'] = 'This certificate is being signed right now. Wait a moment and try again.';
+$string['reason_toomanyfailures'] = 'Too many signing attempts have failed on this signature within the last hour, so signing with it is paused for the rest of the hour. This says nothing about your passphrase. Wait until the hour is up and open this page again; nothing already signed is affected.';
 $string['redaksi'] = 'Redaksi';
 $string['redaksi_help'] = 'The introductory message shown to the signing official on the passphrase page, explaining what they are being asked to sign. Leave blank to show no message.';
 $string['reminderdays'] = 'Days between reminders to signing officials';

@@ -60,4 +60,41 @@ class rate_limiter_test extends advanced_testcase {
         $this->assertFalse(rate_limiter::allow_preview('tokenaaa'));
         $this->assertTrue(rate_limiter::allow_preview('tokenbbb'));
     }
+
+    /**
+     * Failed signing on one element stops at the hourly ceiling.
+     */
+    public function test_sign_failures_stop_at_the_ceiling(): void {
+        $this->resetAfterTest();
+
+        $this->assertFalse(rate_limiter::sign_failures_exhausted(11));
+
+        for ($i = 0; $i < rate_limiter::SIGN_FAILURES_PER_HOUR; $i++) {
+            $this->assertTrue(rate_limiter::allow_sign_failure(11), "failure $i should still be counted");
+            $this->assertFalse(rate_limiter::sign_failures_exhausted(11), "the ceiling bit early at $i");
+        }
+
+        $this->assertFalse(rate_limiter::allow_sign_failure(11));
+        $this->assertTrue(rate_limiter::sign_failures_exhausted(11));
+    }
+
+    /**
+     * The ceiling is per element, and asking about one does not spend its allowance.
+     */
+    public function test_each_element_has_its_own_signing_ceiling(): void {
+        $this->resetAfterTest();
+
+        for ($i = 0; $i < rate_limiter::SIGN_FAILURES_PER_HOUR; $i++) {
+            rate_limiter::allow_sign_failure(11);
+        }
+
+        $this->assertTrue(rate_limiter::sign_failures_exhausted(11));
+
+        // Read as often as you like: the question costs nothing.
+        for ($i = 0; $i < 50; $i++) {
+            $this->assertFalse(rate_limiter::sign_failures_exhausted(12));
+        }
+
+        $this->assertTrue(rate_limiter::allow_sign_failure(12));
+    }
 }

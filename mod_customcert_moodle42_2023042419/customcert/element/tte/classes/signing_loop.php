@@ -60,6 +60,7 @@ class signing_loop {
             signing_session::REASON_NO_PARTIAL,
             signing_session::REASON_NOT_SIGNABLE,
             signing_session::REASON_SIGNING_IN_PROGRESS,
+            signing_session::REASON_TOO_MANY_FAILURES,
         ] as $code) {
             $reasons[$code] = get_string('reason_' . $code, 'customcertelement_tte');
         }
