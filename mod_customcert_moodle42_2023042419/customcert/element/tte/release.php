@@ -71,7 +71,28 @@ $returnurl = new moodle_url('/mod/customcert/edit_element.php', [
 // reaches this page and no further.
 if (!$confirm) {
     $PAGE->set_url('/mod/customcert/element/tte/release.php', ['elementid' => $elementid]);
-    $PAGE->set_context($template->get_context());
+
+    // The activity, not just its context. A context on its own left $PAGE->course as the
+    // site course, because require_login() above is given no course and so never touches
+    // the page at all. The settings navigation that $OUTPUT->header() builds then tries to
+    // complete a module context for itself, with $PAGE->set_cm($cm, $PAGE->course) - which
+    // is the site course being handed to a module belonging to another one, and core
+    // refuses it: "The course you passed to $PAGE->set_cm does not correspond to the $cm."
+    // Nobody saw this until the confirmation screen was added, because until then this
+    // page only ever redirected and no navigation was built. regenerate.php still does
+    // only that, which is why it has the same shape and not the same bug.
+    //
+    // set_cm() is left to read the course itself rather than being passed one: it looks
+    // the course up from the cm, so the two cannot disagree. It also sets the module
+    // context on the way, so the context is covered here too.
+    if ($cm = $template->get_cm()) {
+        $PAGE->set_cm($cm);
+    } else {
+        // A template that lives at site level has no activity, and its context is not a
+        // module context, so the navigation branch that throws is never reached.
+        $PAGE->set_context($template->get_context());
+    }
+
     $PAGE->set_title(get_string('signeruserrelease', 'customcertelement_tte'));
     $PAGE->set_heading(get_string('signeruserrelease', 'customcertelement_tte'));
 

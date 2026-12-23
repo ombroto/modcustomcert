@@ -33,5 +33,17 @@ $tasks = [
         'day' => '*',
         'month' => '*',
         'dayofweek' => '*',
+
+        // Off by default. Officials are given their signing link by hand, by the operator
+        // who knows the certificates are ready to be signed - and that timing is the point:
+        // between a certificate being issued and its official signing it, the learner can
+        // download the PREVIEW and check their own name, title and dates. This task fired
+        // every morning at seven and told the official the moment anything entered their
+        // queue, which left no room for that check at all.
+        //
+        // The task itself is kept, schedule and all, so a site that wants the daily sweep
+        // back only has to enable it in Site administration. Nothing else reads this flag:
+        // the queue, the signing page and the endpoint are untouched by it.
+        'disabled' => 1,
     ],
 ];

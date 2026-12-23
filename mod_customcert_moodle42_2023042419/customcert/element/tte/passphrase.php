@@ -217,9 +217,6 @@ if (!$items) {
     // official has either finished it or has not been reached yet by the signatures
     // that come before theirs. The link stays open so they can come back to it.
     echo $OUTPUT->notification(get_string('signingnothingtosign', 'customcertelement_tte'), 'info');
-    echo html_writer::div(html_writer::link(
-        new moodle_url('/mod/customcert/element/tte/sign.php'),
-        get_string('signingpagetitle', 'customcertelement_tte')), 'mt-2');
     echo html_writer::end_div();
     echo html_writer::end_div();
     echo $OUTPUT->footer();
@@ -248,11 +245,10 @@ echo html_writer::div(
     'alert alert-info', ['id' => 'tte-signing-panel', 'role' => 'status', 'aria-live' => 'polite']);
 echo html_writer::tag('ul', '', ['id' => 'tte-signing-results', 'class' => 'list-unstyled']);
 
-// Where the rest of their work is: this link covers one element, and an official who
-// signs for several diklat should not need one email per element to find the others.
-echo html_writer::div(html_writer::link(
-    new moodle_url('/mod/customcert/element/tte/sign.php'),
-    get_string('signingpagetitle', 'customcertelement_tte')), 'mt-3');
+// Deliberately no link onward to sign.php. An official who signs for several diklat gets
+// one link per element from the operator, and that is the whole route in: the central
+// queue page is left unadvertised so nobody arrives there by accident and signs work the
+// operator has not released yet.
 
 echo html_writer::end_div();
 echo html_writer::end_div();

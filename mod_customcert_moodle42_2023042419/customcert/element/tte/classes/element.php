@@ -373,15 +373,12 @@ class element extends \mod_customcert\element {
             ]);
         }
 
-        // Where the rest of this official's work is. The token link covers this element
-        // alone, and an official who signs for several diklat reaches the others only
-        // from here, so an operator needs to be able to point them at either.
-        $out .= \html_writer::div(
-            get_string('signingalllink', 'customcertelement_tte'), 'mt-2');
-        $out .= \html_writer::div(\html_writer::link(
-            new \moodle_url('/mod/customcert/element/tte/sign.php'),
-            get_string('signingpagetitle', 'customcertelement_tte')));
-
+        // No link to sign.php from here, and none from the official's own passphrase page
+        // either. That page still exists and still works for anyone who reaches it, but it
+        // is not advertised: the only way an official is meant to arrive at their queue is
+        // the token link above, handed to them by the operator once the certificates are
+        // ready to be signed. A link sitting in the interface invites somebody to wander in
+        // and start signing while learners are still checking their PREVIEW copies.
         $buttons = \html_writer::link(
             new \moodle_url('/mod/customcert/element/tte/regenerate.php',
                 ['elementid' => $elementid, 'sesskey' => sesskey()]),
