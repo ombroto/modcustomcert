@@ -33,6 +33,12 @@ namespace customcertelement_tte;
  * signature, so only rows with the signed status ever take a certificate out of a
  * queue or let the next official in.
  *
+ * Only a recipient's certificate is worth signing. The Recipients report leaves out
+ * everyone who can manage the activity, and every site administrator, because their
+ * issue rows come from opening the certificate to look at it rather than from earning
+ * it; the queue applies that same rule, so the two agree and no signing operation is
+ * spent on a preview.
+ *
  * @package    customcertelement_tte
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
@@ -206,7 +212,7 @@ class signing_queue {
         }
 
         $issue = $DB->get_record_sql(
-            "SELECT ci.id, ct.id AS templateid
+            "SELECT ci.id, ct.id AS templateid, c.id AS customcertid, ci.userid AS learnerid
                FROM {customcert_issues} ci
                JOIN {customcert} c ON ci.customcertid = c.id
                JOIN {customcert_templates} ct ON c.templateid = ct.id
@@ -217,6 +223,14 @@ class signing_queue {
             ['element' => 'tte', 'issueid' => $issueid, 'elementid' => $elementid]
         );
         if (!$issue) {
+            return false;
+        }
+
+        // The queue never offers a previewer's certificate, so the endpoint must refuse
+        // one even when a browser names its issue anyway: this is the last point before a
+        // real signing operation is spent, and spending one on a preview wastes it.
+        $previewers = self::previewers((int) $issue->customcertid);
+        if (isset($previewers[(int) $issue->learnerid])) {
             return false;
         }
 
@@ -233,7 +247,7 @@ class signing_queue {
      *
      * @param int $userid the signing official's Moodle account
      * @param int|null $customcertid narrow the search to one activity
-     * @return \stdClass[] by course, activity name, then issue
+     * @return \stdClass[] by course, activity name, then issue; each row also carries learnerid
      */
     protected static function waiting(int $userid, ?int $customcertid): array {
         global $DB;
@@ -261,7 +275,7 @@ class signing_queue {
         $candidates = $DB->get_recordset_sql(
             "SELECT ci.id AS issueid, ce.id AS elementid, c.id AS customcertid, ct.id AS templateid,
                     ct.contextid, c.name AS activityname, co.fullname AS coursename,
-                    $namefields AS learnername
+                    ci.userid AS learnerid, $namefields AS learnername
                FROM {customcert_issues} ci
                JOIN {customcert} c ON ci.customcertid = c.id
                JOIN {course} co ON c.course = co.id
