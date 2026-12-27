@@ -648,8 +648,8 @@ Ganti seluruh metode (baris 46-65) dengan:
         $mform->addHelpButton('nik', 'nik', 'customcertelement_tte');
 
         $tampilanoptions = [
-            'invisible' => get_string('tampilaninvisible', 'customcertelement_tte'),
             'visible' => get_string('tampilanvisible', 'customcertelement_tte'),
+            'invisible' => get_string('tampilaninvisible', 'customcertelement_tte'),
         ];
         $mform->addElement('select', 'tampilan', get_string('tampilan', 'customcertelement_tte'), $tampilanoptions);
         $mform->setDefault('tampilan', 'invisible');

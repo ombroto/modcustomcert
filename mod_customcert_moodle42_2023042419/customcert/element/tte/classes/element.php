@@ -97,8 +97,8 @@ class element extends \mod_customcert\element {
         $mform->addElement('static', 'signeruserstatus', '', '');
 
         $tampilanoptions = [
-            'invisible' => get_string('tampilaninvisible', 'customcertelement_tte'),
             'visible' => get_string('tampilanvisible', 'customcertelement_tte'),
+            'invisible' => get_string('tampilaninvisible', 'customcertelement_tte'),
         ];
         $mform->addElement('select', 'tampilan', get_string('tampilan', 'customcertelement_tte'), $tampilanoptions);
         $mform->setDefault('tampilan', 'invisible');
