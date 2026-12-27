@@ -232,8 +232,12 @@ class signer_store {
      * Counts a rejected passphrase against the token's attempt budget.
      *
      * @param int $rowid the id of the row in this table
+     * @param string $reason the error code or failure category, never the service's words
+     * @param int|null $httpcode the HTTP status the service answered with, if it answered
+     * @param string|null $apicode the service's own numeric code, already validated as digits
      */
-    public static function record_failed_attempt(int $rowid, string $reason = ''): void {
+    public static function record_failed_attempt(int $rowid, string $reason = '',
+            ?int $httpcode = null, ?string $apicode = null): void {
         global $DB;
 
         $record = $DB->get_record(self::TABLE, ['id' => $rowid], '*', MUST_EXIST);
@@ -241,6 +245,13 @@ class signer_store {
         // The error code, never the service's own words: this is read back on an admin
         // screen long after the request, and a reply can quote the passphrase.
         $record->lastfailure = $reason !== '' ? $reason : null;
+        // The two codes beside it rather than inside it. Together they are the difference
+        // between "this official keeps mistyping" and "the service was down all morning",
+        // which is the question an administrator opens this row to answer. Both are
+        // safe to keep: a status is a number and the service code has been checked
+        // against a digits-only pattern before it ever gets here.
+        $record->lastfailurehttp = $httpcode;
+        $record->lastfailurecode = $apicode;
         $record->timemodified = time();
         $DB->update_record(self::TABLE, $record);
     }
@@ -277,6 +288,8 @@ class signer_store {
         $record->status = self::STATUS_VERIFIED;
         $record->attempts = 0;
         $record->lastfailure = null;
+        $record->lastfailurehttp = null;
+        $record->lastfailurecode = null;
         $record->timeverified = $now;
         $record->timemodified = $now;
         $DB->update_record(self::TABLE, $record);

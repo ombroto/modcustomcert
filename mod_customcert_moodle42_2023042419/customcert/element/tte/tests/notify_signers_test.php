@@ -113,10 +113,10 @@ final class notify_signers_test extends advanced_testcase {
     /**
      * Runs the task and returns what it sent.
      *
-     * @param \core\message\sink $sink the sink capturing messages
+     * @param \phpunit_message_sink $sink the sink capturing messages
      * @return stdClass[] the messages sent during this run only
      */
-    protected function run_task(\core\message\sink $sink): array {
+    protected function run_task(\phpunit_message_sink $sink): array {
         $sink->clear();
         ob_start();
         (new notify_signers())->execute();

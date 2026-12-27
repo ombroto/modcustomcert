@@ -60,4 +60,16 @@ $definitions = [
         'simpledata' => true,
         'ttl' => 3600,
     ],
+    // Counts how many passphrase checks each account has asked for this hour. The five
+    // permanent attempts only cover checks the service blamed on the passphrase; a check
+    // that failed for any other reason costs nothing, and without this there would be no
+    // ceiling at all on how many of those an account could ask for. Keyed by user id
+    // rather than hung on the session, so signing out does not hand out a fresh
+    // allowance. Holds a count and nothing else.
+    'verifyrate' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 3600,
+    ],
 ];

@@ -128,8 +128,16 @@ class no_passphrase_storage_test extends advanced_testcase {
         $this->assertNotEmpty($reloaded->timeverified);
         $this->assertEquals(0, (int) $reloaded->attempts);
         $this->assertNull($reloaded->lastfailure);
+
+        // The two failure-detail columns are cleared by the same call, and asserted null
+        // here for the same reason the three above are: verifying is the moment the row
+        // stops describing a failure, and a code left behind would be an administrator
+        // reading last week's outage against this week's accepted passphrase.
+        $this->assertNull($reloaded->lastfailurehttp);
+        $this->assertNull($reloaded->lastfailurecode);
         $this->assertEquals(['id', 'elementid', 'userid', 'status', 'token', 'tokenexpiry',
-            'attempts', 'lastfailure', 'timeverified', 'timecreated', 'timemodified'],
+            'attempts', 'lastfailure', 'lastfailurehttp', 'lastfailurecode', 'timeverified',
+            'timecreated', 'timemodified'],
             array_keys((array) $reloaded), 'a new column on this table needs a new sweep');
     }
 
@@ -363,15 +371,35 @@ class no_passphrase_storage_test extends advanced_testcase {
             new \RecursiveDirectoryIterator($CFG->dataroot, \FilesystemIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::LEAVES_ONLY);
         $swept = 0;
+        $unreadable = [];
         foreach ($iterator as $file) {
             if (!$file->isFile() || $file->getSize() > 4 * 1024 * 1024) {
                 continue;
             }
+
+            // Windows refuses a read on a file another handle holds with a deny-read
+            // share, and this test runs while the process still holds some of its own.
+            // The read is attempted anyway and the path kept: a file this sweep could
+            // not look inside is not a file it may quietly call clean, so the paths are
+            // asserted about below rather than skipped.
+            $content = @file_get_contents($file->getPathname());
+            if ($content === false) {
+                $unreadable[] = $file->getPathname();
+                continue;
+            }
+
             $swept++;
-            $this->assert_free_of_the_passphrase((string) file_get_contents($file->getPathname()),
-                'file ' . $file->getPathname());
+            $this->assert_free_of_the_passphrase((string) $content, 'file ' . $file->getPathname());
         }
         $this->assertGreaterThan(0, $swept, 'the dataroot sweep read something');
+
+        // Only Moodle's own lock files may be unreadable. Anything else that could not be
+        // opened is a hole in the sweep, and the sweep is the only check in this plugin
+        // that ever covers the dataroot.
+        foreach ($unreadable as $path) {
+            $this->assertMatchesRegularExpression('#[\\\\/]lock[\\\\/]#', $path,
+                'the dataroot sweep could not read ' . $path . ', so it cannot vouch for it');
+        }
 
         // 6. The debugging stream: a service reply can quote the passphrase straight
         // back, and an exception message carrying it would surface here.

@@ -350,6 +350,25 @@ class element extends \mod_customcert\element {
                     'when' => userdate($record->timemodified),
                     'reason' => s($record->lastfailure),
                 ]), 'text-danger mt-2');
+
+            // The codes under it, when the service gave any. This is the line that makes
+            // the one above worth reading: 'unknown' on its own tells an administrator
+            // nothing they can act on, while 'unknown' with an HTTP status and a service
+            // code is something they can take to whoever runs the signing service - and,
+            // once a few have been collected, something that says which codes belong in
+            // api_error::CODES. Both values are digits by construction, so this line
+            // cannot be carrying anything the service wrote.
+            $codes = [];
+            if (!empty($record->lastfailurehttp)) {
+                $codes[] = 'HTTP ' . (int) $record->lastfailurehttp;
+            }
+            if (!empty($record->lastfailurecode)) {
+                $codes[] = get_string('passphraselastfailurecode', 'customcertelement_tte',
+                    s($record->lastfailurecode));
+            }
+            if ($codes) {
+                $out .= \html_writer::div(implode(', ', $codes), 'text-muted small');
+            }
         }
 
         // A link with no account behind it opens for nobody, so saying so here is what

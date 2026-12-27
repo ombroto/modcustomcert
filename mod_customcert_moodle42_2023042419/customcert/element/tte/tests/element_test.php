@@ -75,7 +75,12 @@ class element_test extends advanced_testcase {
         $record->timemodified = time();
         $record->id = $DB->insert_record('customcert_elements', $record);
 
-        return new element($record);
+        // Read back rather than reused: the table fills in font, fontsize and colour,
+        // and \mod_customcert\element::__construct() reads all three off the object it
+        // is handed. Passing the record that went in gives it one with those missing,
+        // which is a shape production never produces.
+        return new element($DB->get_record('customcert_elements',
+            ['id' => $record->id], '*', MUST_EXIST));
     }
 
     /**

@@ -39,29 +39,34 @@ namespace customcertelement_tte;
  */
 class passphrase_rejected_exception extends \moodle_exception {
 
-    /** @var string the error code of the failure underneath, kept for the admin record. */
-    protected $underlyingcode;
+    use has_api_error;
 
     /**
      * Constructor.
      *
-     * @param string $underlyingcode the error code of the failure this was built from
+     * Only raised when the service's own code says the passphrase is the thing that was
+     * wrong. It used to be raised for every refusal that was not a network or account
+     * failure, which meant a 500, an unregistered signer and an answer in an unexpected
+     * format were all reported to the official as "your passphrase is wrong" - and each
+     * of them took one of the five tries they get.
+     *
+     * @param api_error $error what the service answered
      */
-    public function __construct(string $underlyingcode = '') {
-        $this->underlyingcode = $underlyingcode;
+    public function __construct(api_error $error) {
+        $this->apierror = $error;
 
         parent::__construct('passphraserejected', 'customcertelement_tte');
     }
 
     /**
-     * Returns the error code of the failure this was built from.
+     * Returns the failure in the form the signer row stores it.
      *
-     * Kept for the administrator's record, never shown to the official: it says
-     * whether the service refused the credentials or fell over for another reason.
+     * Kept for the administrator's record, never shown to the official. Carries the
+     * category and the two codes, and nothing the service wrote in words.
      *
      * @return string
      */
     public function get_underlying_code(): string {
-        return $this->underlyingcode;
+        return $this->apierror->to_stored_reason();
     }
 }

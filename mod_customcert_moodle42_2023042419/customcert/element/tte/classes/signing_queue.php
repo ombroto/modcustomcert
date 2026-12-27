@@ -306,9 +306,23 @@ class signing_queue {
 
         // Applied here rather than in SQL: the chain order comes from two sequence
         // columns, and signing_progress already owns that rule.
+        //
+        // The previewer rule is applied here too, and read once per activity rather than
+        // once per certificate: it costs a capability query, and a queue of three hundred
+        // certificates from one diklat would otherwise ask the same question three hundred
+        // times. This is the gate may_sign() mirrors - the two have to agree, or an
+        // official is offered a certificate in their queue that the endpoint then refuses
+        // one by one with no reason they can act on.
         $chains = [];
+        $previewers = [];
         $waiting = [];
         foreach ($rows as $row) {
+            $customcertid = (int) $row->customcertid;
+            $previewers[$customcertid] ??= self::previewers($customcertid);
+            if (isset($previewers[$customcertid][(int) $row->learnerid])) {
+                continue;
+            }
+
             $templateid = (int) $row->templateid;
             $chains[$templateid] ??= signing_progress::signer_elementids($templateid);
             $position = array_search((int) $row->elementid, $chains[$templateid], true);
@@ -331,6 +345,39 @@ class signing_queue {
         }
 
         return $waiting;
+    }
+
+    /**
+     * Lists the accounts whose issue rows on an activity are previews, not earned certificates.
+     *
+     * Anyone who can manage the certificate activity gets an issue row the moment they
+     * open it to look at it, and so does every site administrator. Those rows are not
+     * awards: mod_customcert leaves exactly these two sets out of its Recipients report,
+     * in \mod_customcert\certificate::get_conditional_issues_sql(), and this reads them
+     * the same way so the queue and that report cannot disagree about who earned what.
+     *
+     * Signing one of them would spend a real signing operation from the national service
+     * on a document nobody was awarded - and would stamp a manager's name onto a
+     * legally signed certificate they only ever previewed.
+     *
+     * @param int $customcertid the customcert activity id
+     * @return array true, keyed by user id, so callers can ask about one id with isset()
+     */
+    protected static function previewers(int $customcertid): array {
+        $cm = get_coursemodule_from_instance('customcert', $customcertid, 0, false, IGNORE_MISSING);
+        if (!$cm) {
+            // No activity means no context to ask about, and an issue that names one that
+            // is gone is not signable anyway. Empty rather than an exception: this is read
+            // on the queue path, where one broken row must not take the whole queue down.
+            return [];
+        }
+
+        $context = \context_module::instance($cm->id);
+
+        $ids = array_keys(get_users_by_capability($context, 'mod/customcert:manage', 'u.id'));
+        $ids = array_merge($ids, array_keys(get_admins()));
+
+        return array_fill_keys(array_map('intval', $ids), true);
     }
 
     /**

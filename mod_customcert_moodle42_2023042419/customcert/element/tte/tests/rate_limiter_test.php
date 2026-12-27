@@ -71,7 +71,14 @@ class rate_limiter_test extends advanced_testcase {
 
         for ($i = 0; $i < rate_limiter::SIGN_FAILURES_PER_HOUR; $i++) {
             $this->assertTrue(rate_limiter::allow_sign_failure(11), "failure $i should still be counted");
-            $this->assertFalse(rate_limiter::sign_failures_exhausted(11), "the ceiling bit early at $i");
+
+            // Asked only while allowance is left. The last turn of this loop spends the
+            // tenth of ten, and the ceiling is reached the moment it is spent - asserting
+            // otherwise there was the test describing an off-by-one the limiter does not
+            // have. What happens after the allowance runs out is asserted below.
+            if ($i < rate_limiter::SIGN_FAILURES_PER_HOUR - 1) {
+                $this->assertFalse(rate_limiter::sign_failures_exhausted(11), "the ceiling bit early at $i");
+            }
         }
 
         $this->assertFalse(rate_limiter::allow_sign_failure(11));

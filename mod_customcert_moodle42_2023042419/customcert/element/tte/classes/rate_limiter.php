@@ -51,6 +51,9 @@ class rate_limiter {
     /** @var int failed signing outcomes allowed per element per hour before signing stops. */
     const SIGN_FAILURES_PER_HOUR = 10;
 
+    /** @var int passphrase checks allowed per account per hour, whatever their outcome. */
+    const VERIFIES_PER_HOUR = 15;
+
     /**
      * Records a preview request and says whether it may go ahead.
      *
@@ -142,6 +145,39 @@ class rate_limiter {
         $used = (int) $cache->get($key);
 
         if ($used >= self::SIGN_FAILURES_PER_HOUR) {
+            return false;
+        }
+
+        $cache->set($key, $used + 1);
+
+        return true;
+    }
+
+    /**
+     * Records one passphrase check by an account and says whether it may go ahead.
+     *
+     * The five attempts a signer row holds are a budget for being wrong about the
+     * passphrase, and only a refusal the service blamed on the passphrase spends one of
+     * them. That is the right rule - an outage must not lock an official out of their own
+     * queue - but on its own it leaves a door open: every check that fails for any other
+     * reason costs the person asking nothing at all, and a check is a real signing request
+     * at the far end. This is the ceiling on the door. It counts every check, whatever it
+     * returned, so there is no outcome an account can aim for to keep checking for free.
+     *
+     * Keyed by account, hourly, and self-clearing. Fifteen is far more than an official
+     * signing their queue will ever use, since the page checks once and then signs; it is
+     * nowhere near enough to walk a passphrase space.
+     *
+     * @param int $userid the account asking for the check
+     * @return bool false when this account has had its share for now
+     */
+    public static function allow_verify(int $userid): bool {
+        $cache = \cache::make('customcertelement_tte', 'verifyrate');
+
+        $key = (string) $userid;
+        $used = (int) $cache->get($key);
+
+        if ($used >= self::VERIFIES_PER_HOUR) {
             return false;
         }
 

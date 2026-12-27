@@ -11,6 +11,8 @@
         <FIELD NAME="tokenexpiry" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="attempts" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="lastfailure" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Error code of the most recent rejected passphrase attempt"/>
+        <FIELD NAME="lastfailurehttp" TYPE="int" LENGTH="4" NOTNULL="false" SEQUENCE="false" COMMENT="HTTP status of the most recent rejected passphrase attempt; null when the service never answered"/>
+        <FIELD NAME="lastfailurecode" TYPE="char" LENGTH="8" NOTNULL="false" SEQUENCE="false" COMMENT="The signing service's own numeric code for that attempt, validated as digits; never its wording"/>
         <FIELD NAME="timeverified" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
@@ -34,6 +36,9 @@
         <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="signed" SEQUENCE="false"/>
         <FIELD NAME="documentid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="The id the service reported, when it reported one"/>
         <FIELD NAME="reason" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Error code when the signature did not happen"/>
+        <FIELD NAME="httpcode" TYPE="int" LENGTH="4" NOTNULL="false" SEQUENCE="false" COMMENT="HTTP status the signing service answered the failed attempt with; null when it never answered"/>
+        <FIELD NAME="apicode" TYPE="char" LENGTH="8" NOTNULL="false" SEQUENCE="false" COMMENT="The signing service's own numeric code for that attempt, validated as digits; never its wording"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="The Moodle account that signed or tried to; null on rows written before this was recorded"/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
       </FIELDS>
       <KEYS>

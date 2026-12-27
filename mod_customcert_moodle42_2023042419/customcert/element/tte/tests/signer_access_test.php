@@ -159,8 +159,30 @@ class signer_access_test extends advanced_testcase {
         global $DB;
 
         $official = $this->getDataGenerator()->create_user();
+
+        // A real template and page under the element, not the bare pageid => 1 this used
+        // to carry. Production has no element without a page, and verify() now walks
+        // element -> page -> template to find the context its log line belongs in: a
+        // fixture with a dangling pageid tested a shape the site cannot be in.
+        $templateid = (int) $DB->insert_record('customcert_templates', (object) [
+            'name' => 'Template',
+            'contextid' => \context_system::instance()->id,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+        $pageid = (int) $DB->insert_record('customcert_pages', (object) [
+            'templateid' => $templateid,
+            'width' => 297,
+            'height' => 210,
+            'leftmargin' => 0,
+            'rightmargin' => 0,
+            'sequence' => 1,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
         $elementid = (int) $DB->insert_record('customcert_elements', (object) [
-            'pageid' => 1,
+            'pageid' => $pageid,
             'name' => 'TTE',
             'element' => 'tte',
             'data' => json_encode(['nik' => $nik, 'tampilan' => 'visible', 'height' => 30]),

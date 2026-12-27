@@ -37,12 +37,24 @@ namespace customcertelement_tte;
  */
 class service_auth_exception extends \moodle_exception {
 
+    use has_api_error;
+
     /**
      * Constructor.
      *
-     * @param string $detail what the service said
+     * Raised for a 401 or 403 that carried no code this plugin could read, and for a
+     * service account that was never filled in. The wording it points at is hedged on
+     * purpose: the service has been observed answering 401 for things that are not about
+     * this site's account at all - an older version of the published guidance used it for
+     * a signer whose certificate has not been issued yet - so an administrator is asked
+     * to check, not told what is wrong.
+     *
+     * @param string $detail what is known, already free of anything the service wrote
+     * @param api_error|null $error the codes the service answered with, when there were any
      */
-    public function __construct(string $detail) {
+    public function __construct(string $detail, ?api_error $error = null) {
+        $this->apierror = $error;
+
         parent::__construct('signauthfailed', 'customcertelement_tte', '', $detail);
     }
 }

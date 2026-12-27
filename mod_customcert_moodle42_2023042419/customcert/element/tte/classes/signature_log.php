@@ -52,9 +52,12 @@ class signature_log {
      * @param element $signer the element naming the official
      * @param int $order this signature's place in the chain, counting from one
      * @param string|null $documentid the id the service reported, when it reported one
+     * @param int|null $userid the Moodle account that signed, when it is known
      */
-    public static function record_signed(int $issueid, element $signer, int $order, ?string $documentid): void {
-        self::record($issueid, $signer, $order, self::STATUS_SIGNED, $documentid, null);
+    public static function record_signed(int $issueid, element $signer, int $order,
+            ?string $documentid, ?int $userid = null): void {
+        self::record($issueid, $signer, $order, self::STATUS_SIGNED, $documentid, null, null, null,
+            $userid);
     }
 
     /**
@@ -64,14 +67,24 @@ class signature_log {
      * @param element $signer the element naming the official
      * @param int $order this signature's place in the chain, counting from one
      * @param \Throwable $error what stopped it
+     * @param int|null $userid the Moodle account that tried to sign, when it is known
      */
-    public static function record_failed(int $issueid, element $signer, int $order, \Throwable $error): void {
+    public static function record_failed(int $issueid, element $signer, int $order,
+            \Throwable $error, ?int $userid = null): void {
         // The error code rather than the message: a message can carry whatever the
         // signing service chose to echo back, and this row outlives the request it
         // came from. The code says what went wrong without repeating any of it.
         $reason = $error instanceof \moodle_exception ? $error->errorcode : get_class($error);
 
-        self::record($issueid, $signer, $order, self::STATUS_FAILED, null, $reason);
+        // The codes beside it, when the exception was carrying any. 'signfailed' on its
+        // own was the whole record of a failure until now, and it is the same word for a
+        // service that fell over and a signer the service will not sign for.
+        $apierror = method_exists($error, 'get_api_error') ? $error->get_api_error() : null;
+
+        self::record($issueid, $signer, $order, self::STATUS_FAILED, null, $reason,
+            $apierror ? $apierror->get_httpcode() : null,
+            $apierror ? $apierror->get_apicode() : null,
+            $userid);
     }
 
     /**
@@ -106,9 +119,13 @@ class signature_log {
      * @param string $status one of the STATUS_ constants
      * @param string|null $documentid the id the service reported, if any
      * @param string|null $reason why it failed, if it did
+     * @param int|null $httpcode the HTTP status the service answered a failure with
+     * @param string|null $apicode the service's own numeric code, already validated as digits
+     * @param int|null $userid the Moodle account that signed or tried to
      */
     protected static function record(int $issueid, element $signer, int $order, string $status,
-            ?string $documentid, ?string $reason): void {
+            ?string $documentid, ?string $reason, ?int $httpcode = null, ?string $apicode = null,
+            ?int $userid = null): void {
         global $DB;
 
         $DB->insert_record(self::TABLE, (object) [
@@ -120,6 +137,12 @@ class signature_log {
             'status' => $status,
             'documentid' => $documentid,
             'reason' => $reason,
+            'httpcode' => $httpcode,
+            'apicode' => $apicode,
+            // The Moodle account, beside the NIK that was already here. The NIK names the
+            // person BSrE knows; this names the person this site knows, and when a
+            // signature is ever queried they are the two halves of the same answer.
+            'userid' => $userid,
             'timecreated' => time(),
         ]);
     }

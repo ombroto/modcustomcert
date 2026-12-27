@@ -251,7 +251,18 @@ class signing_session {
             } catch (\moodle_exception $e) {
                 // The error code only. A message can echo back whatever the service chose to
                 // say, and this row outlives the request the passphrase lived in.
-                signature_log::record_failed($issueid, $element, $order, $e);
+                signature_log::record_failed($issueid, $element, $order, $e, $userid);
+
+                // Logged after the row, and never allowed to replace the refusal below
+                // with an exception: the ceiling still has to be charged for an attempt
+                // that was really made, whatever the log store did.
+                $apierror = method_exists($e, 'get_api_error') ? $e->get_api_error() : null;
+                event_logger::safely(function() use ($elementid, $context, $issueid, $issue,
+                        $order, $e, $apierror, $userid) {
+                    event\certificate_sign_failed::create_for_failure($elementid, $context->id,
+                        $issueid, (int) $issue->userid, $order, $e->errorcode, $apierror,
+                        $userid)->trigger();
+                }, 'a failed signature');
 
                 // The one place the hourly ceiling is charged: an attempt was made, an
                 // operation may well have been spent, and it did not produce a signature.
@@ -271,7 +282,18 @@ class signing_session {
             // the certificate stays in the queue and is signed again from the stored base,
             // which is the harmless direction to fail in.
             signed_store::store($context, $issueid, $filename, $signed);
-            signature_log::record_signed($issueid, $element, $order, $documentid);
+            signature_log::record_signed($issueid, $element, $order, $documentid, $userid);
+
+            // After both writes, and wrapped: the signature exists, the document is
+            // stored, and the row is in. A log store that throws from here would unwind a
+            // request whose work is already done and tell the official it failed, sending
+            // them back to spend a second real signing operation on a certificate that
+            // already carries their signature.
+            event_logger::safely(function() use ($elementid, $context, $issueid, $issue,
+                    $order, $documentid, $userid) {
+                event\certificate_signed::create_for_signature($elementid, $context->id,
+                    $issueid, (int) $issue->userid, $order, $documentid, $userid)->trigger();
+            }, 'a signature');
 
             // Read after the row is written, never before: the row this call just inserted
             // is part of the count, and asking first would leave the last signature of a

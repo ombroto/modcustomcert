@@ -89,6 +89,8 @@ class provider implements
             'status' => 'privacy:metadata:signer:status',
             'attempts' => 'privacy:metadata:signer:attempts',
             'lastfailure' => 'privacy:metadata:signer:lastfailure',
+            'lastfailurehttp' => 'privacy:metadata:signer:lastfailurehttp',
+            'lastfailurecode' => 'privacy:metadata:signer:lastfailurecode',
             'timeverified' => 'privacy:metadata:signer:timeverified',
             'timemodified' => 'privacy:metadata:signer:timemodified',
         ], 'privacy:metadata:signer');
@@ -119,6 +121,9 @@ class provider implements
             'status' => 'privacy:metadata:signature:status',
             'documentid' => 'privacy:metadata:signature:documentid',
             'reason' => 'privacy:metadata:signature:reason',
+            'httpcode' => 'privacy:metadata:signature:httpcode',
+            'apicode' => 'privacy:metadata:signature:apicode',
+            'userid' => 'privacy:metadata:signature:userid',
             'timecreated' => 'privacy:metadata:signature:timecreated',
         ], 'privacy:metadata:signature');
 

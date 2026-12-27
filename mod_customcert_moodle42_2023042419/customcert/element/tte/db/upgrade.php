@@ -153,5 +153,60 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026121540, 'customcertelement', 'tte');
     }
 
+    if ($oldversion < 2026122700) {
+        // What the signing service actually said, kept apart from the plugin's own
+        // verdict on it. Until now a failure left one code behind - 'signfailed' for
+        // everything that was not the network - so an administrator reading a signer row
+        // could not tell a mistyped passphrase from a service outage, which is exactly
+        // the question they are asked. Two columns rather than one string: an upgrade
+        // that packs them together is one somebody has to unpack to query.
+        //
+        // Both nullable and both left null for existing rows. The codes were never
+        // recorded, so there is nothing to backfill them from, and a default would be a
+        // guess sitting in a column whose whole purpose is to be trustworthy. Null here
+        // reads correctly as "this failure predates the record".
+        $table = new xmldb_table('customcert_tte_signer');
+
+        $field = new xmldb_field('lastfailurehttp', XMLDB_TYPE_INTEGER, '4', null, null, null,
+            null, 'lastfailure');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $field = new xmldb_field('lastfailurecode', XMLDB_TYPE_CHAR, '8', null, null, null,
+            null, 'lastfailurehttp');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        // The same two on the signature history, plus the account that signed. A
+        // signature row has always named the official by NIK, which is the person BSrE
+        // knows; it has never named the Moodle account that pressed the button, which is
+        // the person this site knows. Nullable, because the rows already in the table
+        // were written without it and inventing one would put a name against a signature
+        // nobody can show that account made.
+        $table = new xmldb_table('customcert_tte_signature');
+
+        $field = new xmldb_field('httpcode', XMLDB_TYPE_INTEGER, '4', null, null, null,
+            null, 'reason');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $field = new xmldb_field('apicode', XMLDB_TYPE_CHAR, '8', null, null, null,
+            null, 'httpcode');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $field = new xmldb_field('userid', XMLDB_TYPE_INTEGER, '10', null, null, null,
+            null, 'apicode');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_plugin_savepoint(true, 2026122700, 'customcertelement', 'tte');
+    }
+
     return true;
 }

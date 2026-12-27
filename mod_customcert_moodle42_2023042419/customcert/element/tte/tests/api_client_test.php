@@ -38,12 +38,27 @@ class api_client_test extends advanced_testcase {
     const SIGNER = ['nik' => '3175000000000001', 'passphrase' => 'rahasia123', 'tampilan' => 'invisible'];
 
     /**
+     * Gives the site a complete service account before each test.
+     *
+     * Every test in here drives a mocked response, so what the credentials are does not
+     * matter - only that both halves are present. get_credentials() refuses outright when
+     * either is missing, and three tests that meant to exercise the response handling were
+     * being answered by that refusal instead, never reaching the code they name.
+     */
+    protected function setUp(): void {
+        parent::setUp();
+
+        $this->resetAfterTest();
+
+        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
+        set_config('apiusername', 'siteaccount', 'customcertelement_tte');
+        set_config('apipassword', 'sitesecret', 'customcertelement_tte');
+    }
+
+    /**
      * A response carrying a PDF body comes back as the signed document.
      */
     public function test_sign_pdf_returns_pdf_body(): void {
-        $this->resetAfterTest();
-        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
-
         \curl::mock_response('%PDF-1.4 signed');
 
         $result = api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER);
@@ -55,9 +70,6 @@ class api_client_test extends advanced_testcase {
      * A base64 PDF wrapped in json is unwrapped rather than handed back as text.
      */
     public function test_sign_pdf_unwraps_json_payload(): void {
-        $this->resetAfterTest();
-        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
-
         \curl::mock_response(json_encode(['data' => base64_encode('%PDF-1.4 signed')]));
 
         $result = api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER);
@@ -69,9 +81,6 @@ class api_client_test extends advanced_testcase {
      * A response that is neither a PDF nor a recognised json wrapper is refused.
      */
     public function test_sign_pdf_rejects_unknown_response(): void {
-        $this->resetAfterTest();
-        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
-
         \curl::mock_response('something went wrong');
 
         $this->expectException(\moodle_exception::class);
@@ -82,7 +91,6 @@ class api_client_test extends advanced_testcase {
      * Signing without a configured endpoint fails before any request is attempted.
      */
     public function test_sign_pdf_requires_configured_url(): void {
-        $this->resetAfterTest();
         set_config('apiurl', '', 'customcertelement_tte');
 
         $this->expectException(\moodle_exception::class);
@@ -93,9 +101,6 @@ class api_client_test extends advanced_testcase {
      * Verifying a passphrase succeeds quietly when the service signs the throwaway PDF.
      */
     public function test_verify_passphrase_accepts_a_signed_response(): void {
-        $this->resetAfterTest();
-        set_config('apiurl', 'http://tte.example.com', 'customcertelement_tte');
-
         \curl::mock_response('%PDF-1.4 signed');
 
         api_client::verify_passphrase('3175000000000001', 'rahasia123');

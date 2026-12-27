@@ -64,8 +64,6 @@ class api_client {
         $tmpfile = $tmpdir . '/' . clean_filename($filename !== '' ? $filename : 'certificate.pdf');
         file_put_contents($tmpfile, $pdfcontent);
 
-        $curl = self::new_curl($username, $password, self::get_sign_timeout());
-
         $params = [
             'file' => new \CURLFile($tmpfile, 'application/pdf', basename($tmpfile)),
             'nik' => $signerinfo['nik'] ?? '',
@@ -95,7 +93,58 @@ class api_client {
             $params['text'] = $signerinfo['text'];
         }
 
-        $response = $curl->post(rtrim($apiurl, '/') . '/api/sign/pdf', $params);
+        // static::, not self::, here and at the three calls below. The suite cannot drive
+        // a 500, a 401 or a timeout through \curl::mock_response(), which answers every
+        // mocked request with HTTP 200 and so can only ever exercise the success path.
+        // send() is the seam a test subclass replaces to answer with a real status; self::
+        // would not late-static-bind to it, and the tests built on it would be exercising
+        // the real transport while believing otherwise.
+        list($response, $httpcode, $contenttype, $headers) = static::send($username, $password,
+            self::get_sign_timeout(), 'post', rtrim($apiurl, '/') . '/api/sign/pdf', $params);
+
+        if ($httpcode < 200 || $httpcode >= 300) {
+            throw static::failure_for(api_error::from_response($httpcode, $response), $signerinfo);
+        }
+
+        // The service either hands the signed PDF straight back, or answers with an
+        // id_dokumen header and keeps the file for a separate download call. Either way
+        // the id is reported back to the caller, which writes it into the signature log.
+        $documentid = self::find_document_id($headers);
+        if ($documentid !== null && strpos($response, '%PDF') !== 0) {
+            return static::download_signed_pdf($apiurl, $username, $password, $documentid);
+        }
+
+        return static::extract_signed_pdf($response, $contenttype, $httpcode);
+    }
+
+    /**
+     * Makes one request to the signing service and reports what came back.
+     *
+     * Every byte this plugin exchanges with BSrE goes through here, and that is the
+     * point: it is the one seam a test can stand in for, so the suite can answer a
+     * signing request with a 500, a 401 carrying a JSON body, a document, or a timeout
+     * without a real signing operation being spent. Moodle's own \curl::mock_response()
+     * cannot do it - it hands back whatever body it was given under a hard-coded HTTP
+     * 200, so every failure path in this class would be unreachable from a test.
+     *
+     * The cURL errno check lives in here rather than in the callers because it is part of
+     * the same question: either an answer arrived or it did not, and a caller should only
+     * ever be handed one that did.
+     *
+     * @param string $username the api account username
+     * @param string $password the api account password
+     * @param int $timeout seconds allowed for the whole request
+     * @param string $method 'post' or 'get'
+     * @param string $url the full url to call
+     * @param array $params the POST parameters, if any
+     * @return array [body, http status, content type, response headers]
+     * @throws transport_exception if the request never completed
+     */
+    protected static function send(string $username, string $password, int $timeout,
+            string $method, string $url, array $params = []): array {
+        $curl = self::new_curl($username, $password, $timeout);
+
+        $response = $method === 'post' ? $curl->post($url, $params) : $curl->get($url);
 
         // A non-zero errno means the request never completed - timeout, DNS
         // failure, connection refused. That is a network problem, not the
@@ -105,29 +154,45 @@ class api_client {
         }
 
         $info = $curl->get_info();
-        $httpcode = (int) ($info['http_code'] ?? 0);
 
-        // 401/403 is the service turning down this site's own API account. That is
-        // decided before it ever reads the signer's passphrase out of the request body,
-        // so it must not be reported - or counted - as a bad passphrase.
-        if ($httpcode === 401 || $httpcode === 403) {
-            throw new service_auth_exception(self::describe_failure($httpcode, $response, $signerinfo));
+        return [
+            (string) $response,
+            (int) ($info['http_code'] ?? 0),
+            (string) ($info['content_type'] ?? ''),
+            $curl->getResponse(),
+        ];
+    }
+
+    /**
+     * Turns a refusal into the exception that says what kind of refusal it was.
+     *
+     * The whole point of routing every failure through here is that the decision is made
+     * once, from api_error's table, instead of each call site reading the HTTP status and
+     * drawing its own conclusion. A service code outranks the status, so a body that says
+     * "wrong passphrase" is reported as one whatever status carried it, and a bare 401 is
+     * reported with a hedge rather than as a verdict on the site's API account.
+     *
+     * @param api_error $error what the service answered, reduced to codes
+     * @param array $signerinfo the signer info the request was built from, if any
+     * @return \moodle_exception ready to throw, never thrown here
+     */
+    protected static function failure_for(api_error $error, array $signerinfo = []): \moodle_exception {
+        switch ($error->get_category()) {
+            case api_error::CATEGORY_WRONG_PASSPHRASE:
+                return new passphrase_rejected_exception($error);
+
+            case api_error::CATEGORY_ACCOUNT:
+                return new service_auth_exception(self::describe_failure($error, $signerinfo), $error);
+
+            case api_error::CATEGORY_SERVICE:
+                return new service_failure_exception($error);
+
+            default:
+                // Both a recognised non-passphrase refusal and one nobody here recognises.
+                // The exception tells them apart by its errorcode; the api_error it carries
+                // is what decides whether the official pays an attempt for it.
+                return new request_refused_exception($error);
         }
-
-        if ($httpcode < 200 || $httpcode >= 300) {
-            throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
-                self::describe_failure($httpcode, $response, $signerinfo));
-        }
-
-        // The service either hands the signed PDF straight back, or answers with an
-        // id_dokumen header and keeps the file for a separate download call. Either way
-        // the id is reported back to the caller, which writes it into the signature log.
-        $documentid = self::find_document_id($curl->getResponse());
-        if ($documentid !== null && strpos($response, '%PDF') !== 0) {
-            return self::download_signed_pdf($apiurl, $username, $password, $documentid);
-        }
-
-        return self::extract_signed_pdf($response, $info['content_type'] ?? '');
     }
 
     /**
@@ -288,24 +353,21 @@ class api_client {
      * @throws transport_exception if the service could not be reached
      * @throws \moodle_exception if the download was refused or is not a PDF
      */
-    private static function download_signed_pdf(string $apiurl, string $username, string $password,
+    protected static function download_signed_pdf(string $apiurl, string $username, string $password,
             string $documentid): string {
-        $curl = self::new_curl($username, $password, self::get_sign_timeout());
+        list($response, $httpcode, $contenttype) = static::send($username, $password,
+            self::get_sign_timeout(), 'get',
+            rtrim($apiurl, '/') . '/api/sign/download/' . rawurlencode($documentid));
 
-        $response = $curl->get(rtrim($apiurl, '/') . '/api/sign/download/' . rawurlencode($documentid));
-
-        if ($curl->get_errno()) {
-            throw new transport_exception($curl->error);
-        }
-
-        $info = $curl->get_info();
-        $httpcode = (int) ($info['http_code'] ?? 0);
         if ($httpcode < 200 || $httpcode >= 300) {
-            throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
-                self::describe_failure($httpcode, $response) . " (document $documentid)");
+            // Same table as the signing call, deliberately. A download that is refused
+            // after the signature was already applied is a service problem far more often
+            // than a credential one, but it is not this method's place to decide that -
+            // the codes say what happened, and the one mapping says what that means.
+            throw static::failure_for(api_error::from_response($httpcode, $response));
         }
 
-        return self::extract_signed_pdf($response, $info['content_type'] ?? '');
+        return static::extract_signed_pdf($response, $contenttype, $httpcode);
     }
 
     /**
@@ -315,11 +377,20 @@ class api_client {
      * meaningless signing request is the only way to find out whether a
      * passphrase works before certificates start depending on it.
      *
+     * What comes back out of here is whatever sign_pdf() decided this was, unchanged.
+     * It used to be flattened: everything that was not the network or this site's own
+     * account became "wrong passphrase", so a sick service, an unregistered NIK and a
+     * genuinely mistyped passphrase all told the official the same untrue thing and all
+     * cost them one of five attempts. The caller now gets the real kind and decides for
+     * itself what to say and what to charge.
+     *
      * @param string $nik the signer's NIK
      * @param string $passphrase the passphrase to check
      * @throws transport_exception if the service could not be reached
      * @throws service_auth_exception if the service refused this site's API account
-     * @throws passphrase_rejected_exception if the service turned the passphrase down
+     * @throws service_failure_exception if the service is unwell or answered with nonsense
+     * @throws request_refused_exception if the service refused for some other reason
+     * @throws passphrase_rejected_exception if the service actually said the passphrase is wrong
      */
     public static function verify_passphrase(string $nik, string $passphrase): void {
         global $CFG;
@@ -333,71 +404,33 @@ class api_client {
         $pdf->SetFont('helvetica', '', 12);
         $pdf->Write(0, 'TTE passphrase verification');
 
-        try {
-            self::sign_pdf($pdf->Output('', 'S'), 'verify.pdf', [
-                'nik' => $nik,
-                'passphrase' => $passphrase,
-                'tampilan' => 'invisible',
-            ]);
-        } catch (transport_exception | service_auth_exception $e) {
-            // Neither of these is about the passphrase - one is the network, the other
-            // this site's own account - and both are already worded for their reader.
-            throw $e;
-        } catch (\moodle_exception $e) {
-            // Anything else here is the service turning this passphrase down. The
-            // generic signing message would send the official to an administrator who,
-            // on this page, can never see more than they can; and it would be built
-            // from a reply that may quote the passphrase straight back.
-            throw new passphrase_rejected_exception($e->errorcode);
-        }
+        // Nothing is caught here on purpose. Every failure sign_pdf() can raise already
+        // says what kind it is and carries the codes it was decided from, and the one
+        // thing this method must never do is improve on that.
+        static::sign_pdf($pdf->Output('', 'S'), 'verify.pdf', [
+            'nik' => $nik,
+            'passphrase' => $passphrase,
+            'tampilan' => 'invisible',
+        ]);
     }
 
     /**
      * Describes a failed request without handing anyone the secrets it carried.
      *
-     * The body of the answer is written by another system and may repeat back what was
-     * sent to it, which on this endpoint includes the signing passphrase. These messages
-     * are shown to whoever triggered the download - usually a learner - so the raw text
-     * goes only to the people who configure the integration, and the secrets are struck
-     * out even for them.
+     * Only the codes, for everyone, administrators included. The body of the answer is
+     * written by another system and is echoed back from a request that carried the
+     * signing passphrase, so it is never put into a message: a message is shown, copied
+     * into a ticket, and written to a row, and each of those is somewhere a passphrase
+     * must never reach. Striking the known secrets out of it was the old approach and it
+     * only works against the secrets this side happens to know it sent. The codes are
+     * validated digits, which cannot carry one at all.
      *
-     * @param int $httpcode the status the service answered with
-     * @param string $response the raw response body
+     * @param api_error $error what the service answered, reduced to codes
      * @param array $signerinfo the signer info the request was built from, if any
      * @return string a message safe to put in front of whoever is looking
      */
-    private static function describe_failure(int $httpcode, string $response, array $signerinfo = []): string {
-        $detail = "HTTP $httpcode";
-
-        if (has_capability('moodle/site:config', \context_system::instance())) {
-            $detail .= ': ' . self::redact_secrets($response, $signerinfo);
-        } else {
-            $detail .= '. ' . get_string('detailswithheld', 'customcertelement_tte');
-        }
-
-        return $detail . self::describe_placement($signerinfo);
-    }
-
-    /**
-     * Strikes the signer credentials out of text coming back from the service.
-     *
-     * @param string $text the text to clean
-     * @param array $signerinfo the signer info the request was built from
-     * @return string
-     */
-    private static function redact_secrets(string $text, array $signerinfo): string {
-        $secrets = [];
-
-        foreach (['passphrase', 'nik'] as $key) {
-            $secret = (string) ($signerinfo[$key] ?? '');
-
-            // Short values would match far too much of an ordinary sentence.
-            if (strlen($secret) >= 4) {
-                $secrets[] = $secret;
-            }
-        }
-
-        return $secrets ? str_replace($secrets, '[redacted]', $text) : $text;
+    private static function describe_failure(api_error $error, array $signerinfo = []): string {
+        return $error->describe_codes() . self::describe_placement($signerinfo);
     }
 
     /**
@@ -430,10 +463,11 @@ class api_client {
      *
      * @param string $response the raw HTTP response body
      * @param string $contenttype the Content-Type header of the response
+     * @param int $httpcode the status that carried this body, for the failure record
      * @return string the signed PDF bytes
-     * @throws \moodle_exception if the response format is not recognised
+     * @throws service_failure_exception if the response format is not recognised
      */
-    private static function extract_signed_pdf(string $response, string $contenttype): string {
+    protected static function extract_signed_pdf(string $response, string $contenttype, int $httpcode): string {
         if (strpos($response, '%PDF') === 0 || strpos($contenttype, 'application/pdf') !== false) {
             return $response;
         }
@@ -450,7 +484,11 @@ class api_client {
             }
         }
 
-        throw new \moodle_exception('signfailed', 'customcertelement_tte', '',
-            'Unexpected response format from TTE service');
+        // A success status carrying something that is not a document is the service
+        // misbehaving, not the signer: whatever is wrong, no passphrase would have
+        // fixed it, so this must never cost an official one of their five attempts.
+        // The body may still have carried a code; it is read for the record, because a
+        // code arriving on a 200 is exactly the sort of thing worth seeing in the log.
+        throw new service_failure_exception(api_error::service_failure($httpcode, $response));
     }
 }

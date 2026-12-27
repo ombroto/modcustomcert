@@ -148,9 +148,13 @@ final class email_hold_test extends advanced_testcase {
             'name' => $element . ' ' . $sequence,
             'element' => $element,
             'data' => $data,
-            'font' => null,
-            'fontsize' => null,
-            'colour' => null,
+            // A real font, because this helper also builds the text elements these
+            // certificates are rendered from, and element_helper::get_font() indexes
+            // straight into the string it is given. The edit form never leaves a drawn
+            // element without one, so null here was a shape production cannot produce.
+            'font' => 'times',
+            'fontsize' => 12,
+            'colour' => '#000000',
             'posx' => 0,
             'posy' => 0,
             'width' => 30,

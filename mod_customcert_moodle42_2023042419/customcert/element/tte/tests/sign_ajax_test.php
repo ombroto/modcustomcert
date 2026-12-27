@@ -163,7 +163,10 @@ final class sign_ajax_test extends advanced_testcase {
         // the record_failed_attempt() call from signing_request::verify() and this test
         // fails, which is the whole point of calling the real thing.
         answering_signing_request::reset();
-        answering_signing_request::$throw = new passphrase_rejected_exception('servicesaidno');
+        // 2031 on a 400 is the service saying the passphrase itself is wrong, which is
+        // the one refusal that is allowed to cost an attempt.
+        answering_signing_request::$throw = new passphrase_rejected_exception(
+            new api_error(400, '2031'));
 
         $answer = answering_signing_request::verify($fixture->officialid, $fixture->elementid,
             self::PASSPHRASE);
@@ -180,8 +183,16 @@ final class sign_ajax_test extends advanced_testcase {
         // The attempt row records a code, never the words the service chose or the
         // passphrase they can quote back.
         $row = $DB->get_record(signer_store::TABLE, ['id' => $fixture->signerrowid], '*', MUST_EXIST);
-        // The code the service's refusal carried, which is what verify() passes on.
-        $this->assertSame('servicesaidno', $row->lastfailure);
+        // The category and the two codes the refusal carried, which is what verify()
+        // passes on. An administrator reading this row can tell a mistyped passphrase
+        // from an outage without anyone having kept the sentence the service wrote.
+        $this->assertSame('wrongpassphrase', $row->lastfailure);
+
+        // The two codes in columns of their own rather than packed into the line above,
+        // so an administrator can ask the database how many of this month's refusals
+        // carried code 2031 instead of reading three hundred rows by eye.
+        $this->assertSame(400, (int) $row->lastfailurehttp);
+        $this->assertSame('2031', $row->lastfailurecode);
         foreach ((array) $row as $value) {
             $this->assertStringNotContainsString(self::PASSPHRASE, (string) $value);
         }

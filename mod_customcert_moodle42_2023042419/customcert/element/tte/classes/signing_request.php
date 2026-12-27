@@ -83,6 +83,17 @@ class signing_request {
                 get_string('passphraselinkinvalid', 'customcertelement_tte'));
         }
 
+        // The hourly ceiling, read and spent before the service is asked. It exists
+        // because the five attempts below are only charged for a refusal the service
+        // blamed on the passphrase: every other kind is free, and free is not a thing a
+        // request that costs the service a real signing operation may be. Counted here
+        // rather than in the catch blocks so that no outcome - not even an acceptance -
+        // is a way to keep asking without being counted.
+        if (!rate_limiter::allow_verify($userid)) {
+            return self::refused(signing_session::REASON_NOT_VERIFIED,
+                get_string('passphrasetoomanychecks', 'customcertelement_tte'));
+        }
+
         $elementdata = json_decode((string) $DB->get_field('customcert_elements', 'data',
             ['id' => $elementid], MUST_EXIST));
         $nik = (string) ($elementdata->nik ?? '');
@@ -98,20 +109,41 @@ class signing_request {
             static::check_with_service($nik, $passphrase);
         } catch (transport_exception $e) {
             // The service was unreachable - not the official's fault, so it costs them
-            // nothing.
+            // nothing. Nothing was heard back either, so there are no codes to record.
+            static::log_check_failed($elementid, $e->errorcode, null, $userid);
+
             return self::refused($e->errorcode, $e->getMessage());
-        } catch (service_auth_exception $e) {
-            // This site's own API account was refused, so the service never looked at the
-            // passphrase. Burning an attempt here would lock the official out over a
-            // setting only an administrator can fix.
-            return self::refused($e->errorcode, $e->getMessage());
-        } catch (passphrase_rejected_exception $e) {
-            $left = self::spend_attempt($rowids, $e->get_underlying_code());
+        } catch (service_auth_exception | service_failure_exception | request_refused_exception
+                | passphrase_rejected_exception $e) {
+            // One branch for every failure the service itself produced, because the
+            // decision is not which exception arrived - it is what the service said, and
+            // api_error is where that is read. A 401, a 500 and an unregistered signer
+            // all leave the official's five attempts alone; a refusal the service blamed
+            // on the passphrase, and a refusal nobody here can read, do not.
+            $error = $e->get_api_error();
+
+            if ($error === null || !$error->costs_an_attempt()) {
+                static::log_check_failed($elementid, $e->errorcode, $error, $userid);
+
+                return self::refused($e->errorcode, $e->getMessage());
+            }
+
+            // The category, not the packed string: the two codes have columns of their
+            // own now, and a row that repeats them inside lastfailure is a row somebody
+            // has to take apart again to query.
+            $left = self::spend_attempt($rowids, $error->get_category(), $error);
+            static::log_rejected($elementid, $error, $left, $userid);
 
             return self::refused($e->errorcode, $e->getMessage() . ' ' .
                 get_string('passphraseattemptsleft', 'customcertelement_tte', $left), $left);
         } catch (\moodle_exception $e) {
-            return self::refused($e->errorcode, $e->getMessage(), self::spend_attempt($rowids));
+            // Something that is not a service answer at all - a misconfigured endpoint,
+            // a bug. It is charged, because it cannot be shown to be harmless, and a
+            // budget that unexplained failures walked past would not be a budget.
+            $left = self::spend_attempt($rowids, $e->errorcode);
+            static::log_rejected($elementid, null, $left, $userid);
+
+            return self::refused($e->errorcode, $e->getMessage(), $left);
         }
 
         // All this records is that a passphrase was accepted - the passphrase itself is
@@ -122,6 +154,10 @@ class signing_request {
         foreach ($rowids as $rowid) {
             signer_store::mark_verified($rowid);
         }
+
+        // One line for one check, however many rows it just verified. The count goes in
+        // the event so the log still says how far the answer reached.
+        static::log_verified($elementid, count($rowids), $userid);
 
         return [
             'verified' => true,
@@ -142,6 +178,83 @@ class signing_request {
      */
     protected static function check_with_service(string $nik, string $passphrase): void {
         api_client::verify_passphrase($nik, $passphrase);
+    }
+
+    /**
+     * Logs that the service accepted a passphrase.
+     *
+     * @param int $elementid the element the check was asked for
+     * @param int $rowcount how many signer rows the one answer verified
+     * @param int $userid the account whose passphrase was accepted
+     */
+    protected static function log_verified(int $elementid, int $rowcount, int $userid): void {
+        self::safely_trigger(function() use ($elementid, $rowcount, $userid) {
+            event\passphrase_verified::create_for_element($elementid,
+                self::context_for_element($elementid), $rowcount, $userid)->trigger();
+        });
+    }
+
+    /**
+     * Logs that a check was charged against the official's attempts.
+     *
+     * @param int $elementid the element the check was asked for
+     * @param api_error|null $error what the service answered, when it answered
+     * @param int|null $attemptsleft how many tries remain
+     * @param int $userid the account whose passphrase was refused
+     */
+    protected static function log_rejected(int $elementid, ?api_error $error,
+            ?int $attemptsleft, int $userid): void {
+        self::safely_trigger(function() use ($elementid, $error, $attemptsleft, $userid) {
+            event\passphrase_rejected::create_for_element($elementid,
+                self::context_for_element($elementid), $error, $attemptsleft,
+                $userid)->trigger();
+        });
+    }
+
+    /**
+     * Logs a check that failed without costing the official anything.
+     *
+     * @param int $elementid the element the check was asked for
+     * @param string $reason the exception's error code, never the service's own words
+     * @param api_error|null $error what the service answered, when it answered
+     * @param int $userid the account whose check this was
+     */
+    protected static function log_check_failed(int $elementid, string $reason,
+            ?api_error $error, int $userid): void {
+        self::safely_trigger(function() use ($elementid, $reason, $error, $userid) {
+            event\passphrase_check_failed::create_for_element($elementid,
+                self::context_for_element($elementid), $reason, $error, $userid)->trigger();
+        });
+    }
+
+    /**
+     * Triggers an event, and never lets the logging be the thing that fails.
+     *
+     * An attempt that has been spent has been spent, and a passphrase that has been
+     * accepted has been accepted - both are already written to rows by the time anything
+     * here runs. See event_logger, which is where the reasoning lives and which the
+     * signing path uses for the same reason.
+     *
+     * @param callable $trigger builds and triggers the event
+     */
+    protected static function safely_trigger(callable $trigger): void {
+        event_logger::safely($trigger, 'a passphrase check');
+    }
+
+    /**
+     * Returns the context of the template holding an element.
+     *
+     * @param int $elementid the customcert_elements id
+     * @return int the context id
+     */
+    protected static function context_for_element(int $elementid): int {
+        global $DB;
+
+        $pageid = $DB->get_field('customcert_elements', 'pageid', ['id' => $elementid], MUST_EXIST);
+        $templateid = $DB->get_field('customcert_pages', 'templateid', ['id' => $pageid], MUST_EXIST);
+
+        return (int) $DB->get_field('customcert_templates', 'contextid',
+            ['id' => $templateid], MUST_EXIST);
     }
 
     /**
@@ -173,14 +286,18 @@ class signing_request {
      * set, either way.
      *
      * @param int[] $rowids the signer rows this passphrase was for
-     * @param string $reason the error code, never the service's own words
+     * @param string $reason the error code or failure category, never the service's words
+     * @param api_error|null $error what the service answered, when it answered
      * @return int the smallest budget left among them, which is the one that runs out first
      */
-    protected static function spend_attempt(array $rowids, string $reason = ''): int {
+    protected static function spend_attempt(array $rowids, string $reason = '',
+            ?api_error $error = null): int {
         $left = signer_store::MAX_ATTEMPTS;
 
         foreach ($rowids as $rowid) {
-            signer_store::record_failed_attempt((int) $rowid, $reason);
+            signer_store::record_failed_attempt((int) $rowid, $reason,
+                $error ? $error->get_httpcode() : null,
+                $error ? $error->get_apicode() : null);
             $left = min($left, signer_store::attempts_left((int) $rowid));
         }
 
