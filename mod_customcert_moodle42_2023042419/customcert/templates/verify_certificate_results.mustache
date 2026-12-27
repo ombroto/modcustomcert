@@ -26,17 +26,31 @@
     * All data attributes are required
 
     Context variables required for this template:
-    * None
+    * success Whether the code was found at all
+    * pending Whether the code names a certificate that is not fully signed yet
+    * message The sentence to show about the code
+    * issues The certificates issued with the matching code
 
     Example context (json):
     {
+        "success": true,
+        "pending": false,
+        "message": "Verified",
+        "issues": []
     }
 }}
 {{#success}}
     {{#issues}}
         {{> mod_customcert/verify_certificate_result }}
     {{/issues}}
-    {{> core/notification_success}}
+    {{! A code can be real and still name a certificate nobody has signed yet. That is
+        neither success nor failure, so it is neither green nor red. }}
+    {{#pending}}
+        {{> core/notification_warning}}
+    {{/pending}}
+    {{^pending}}
+        {{> core/notification_success}}
+    {{/pending}}
 {{/success}}
 {{^success}}
     {{> core/notification_error}}

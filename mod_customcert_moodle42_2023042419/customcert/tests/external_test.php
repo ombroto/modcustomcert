@@ -201,10 +201,16 @@ class external_test extends advanced_testcase {
         // these - a note that is wrong about its own scope is worse than no note.
         $deploy = file_get_contents(__DIR__ . '/../DEPLOY-TTE.md');
         foreach (['classes/certificate.php', 'classes/external.php', 'view.php', 'lib.php',
-                'classes/privacy/provider.php'] as $file) {
+                'classes/privacy/provider.php', 'verify_certificate.php',
+                'classes/output/verify_certificate_results.php',
+                'templates/verify_certificate_results.mustache'] as $file) {
             $this->assertStringContainsString($file, $deploy, $file . ' is missing from DEPLOY-TTE.md');
         }
-        $this->assertStringNotContainsString('## The three files', $deploy);
-        $this->assertStringNotContainsString('## The four files', $deploy);
+
+        // The note used to count the files in its own heading, and the count went stale
+        // twice. It does not any more, and it must not start again.
+        foreach (['## The three files', '## The four files', '## The seven files'] as $heading) {
+            $this->assertStringNotContainsString($heading, $deploy);
+        }
     }
 }

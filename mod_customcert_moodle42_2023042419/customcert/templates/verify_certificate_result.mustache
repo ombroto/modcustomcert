@@ -31,6 +31,8 @@
     * courseurl The URL of the course
     * coursefullname The full name of the course
     * certificatename The name of the certificate
+    * signedurl Where the signed document can be read, when the certificate is fully signed
+    * signedlabel The link text for that document
 
     Example context (json):
     {
@@ -48,4 +50,9 @@
     {{#expiry}}
         <li><strong>{{#str}}expireson, customcertelement_expiry{{/str}}:</strong> {{{.}}}</li>
     {{/expiry}}
+    {{! Only a fully signed certificate gets a link. The label comes with the URL instead
+        of a {{#str}} here, because it belongs to a subplugin this module ships without. }}
+    {{#signedurl}}
+        <li><a href="{{{.}}}">{{signedlabel}}</a></li>
+    {{/signedurl}}
 </ul>

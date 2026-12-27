@@ -67,6 +67,16 @@ class verify_certificate_result implements templatable, renderable {
     public ?string $expiry;
 
     /**
+     * @var string|null Where the signed document can be read, when there is one.
+     */
+    public ?string $signedurl;
+
+    /**
+     * @var string|null The link text for that document, in the reader's language.
+     */
+    public ?string $signedlabel;
+
+    /**
      * Constructor.
      *
      * @param \stdClass $result
@@ -87,6 +97,13 @@ class verify_certificate_result implements templatable, renderable {
         } else {
             $this->expiry = null;
         }
+
+        // The label travels with the URL rather than being looked up in the template,
+        // because it belongs to customcertelement_tte and mod_customcert ships without that
+        // subplugin nearly everywhere. A {{#str}} naming a missing component is a fatal
+        // error on a page that has to work for whoever is holding the paper.
+        $this->signedurl = $result->tte->signedurl ?? null;
+        $this->signedlabel = $result->tte->signedlabel ?? null;
     }
 
     /**
@@ -105,6 +122,11 @@ class verify_certificate_result implements templatable, renderable {
 
         if (!empty($this->expiry)) {
             $result->expiry = $this->expiry;
+        }
+
+        if (!empty($this->signedurl)) {
+            $result->signedurl = $this->signedurl;
+            $result->signedlabel = $this->signedlabel;
         }
 
         return $result;

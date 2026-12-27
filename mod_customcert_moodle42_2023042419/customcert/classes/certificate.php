@@ -649,6 +649,78 @@ class certificate {
     }
 
     /**
+     * Describes what a TTE element means for a certificate code being verified.
+     *
+     * ---------------------------------------------------------------------------------
+     * TTE DEPLOYMENT WARNING - do not revert the verification page to "found = Verified"
+     * ---------------------------------------------------------------------------------
+     * Stock treats a code found in customcert_issues as proof: it says "Verified" the
+     * moment the row exists. On a template carrying a TTE element the row exists from the
+     * day the certificate is issued, days or weeks before the officials sign it, so the
+     * public verification page - the one endpoint whose entire purpose is attesting that a
+     * document is genuine - told an employer or an auditor that an unsigned certificate was
+     * verified. Partly signed is the same lie: a document two officials into a chain of
+     * three is unmarked, perfectly real, and not valid.
+     *
+     * The signature rows decide, never the presence of a file. That is the same rule
+     * element/tte/signed.php and template.php already read, through the same call.
+     *
+     * class_exists() because mod_customcert ships without this subplugin nearly
+     * everywhere; without the guard the verification page fatals on a stock site. A
+     * certificate with no TTE element, on a site with or without the subplugin, gets null
+     * here and the page behaves exactly as it always did.
+     *
+     * See DEPLOY-TTE.md in the plugin root before upgrading.
+     * ---------------------------------------------------------------------------------
+     *
+     * @param int $templateid the customcert_templates id the certificate is built from
+     * @param int $contextid the template's context id, which is where the document is kept
+     * @param int $issueid the customcert_issues id being verified
+     * @param string $code the issue's verification code, for the link to the document
+     * @return \stdClass|null null when there is nothing for TTE to say about this
+     *                        certificate - no subplugin, no TTE element, or no readable
+     *                        context. Otherwise: signed (bool), message (string|null, set
+     *                        only when it is not signed) and signedurl (string|null, set
+     *                        only when it is).
+     */
+    public static function describe_tte_signature(int $templateid, int $contextid, int $issueid,
+            string $code): ?\stdClass {
+        global $DB;
+
+        if (!class_exists('\customcertelement_tte\signing_progress')) {
+            return null;
+        }
+
+        if (!$record = $DB->get_record('customcert_templates', ['id' => $templateid])) {
+            return null;
+        }
+
+        $template = new template($record);
+        if (!$template->has_tte_element()) {
+            return null;
+        }
+
+        // IGNORE_MISSING rather than MUST_EXIST: this runs on a public page, and a template
+        // whose context has gone is a broken certificate, not a reason to show a stack
+        // trace to whoever typed the code.
+        $context = \context::instance_by_id($contextid, IGNORE_MISSING);
+        if (!$context) {
+            return null;
+        }
+
+        $file = \customcertelement_tte\signing_progress::completed_document($context, $templateid, $issueid);
+
+        return (object) [
+            'signed' => (bool) $file,
+            'message' => $file ? null : get_string('verifynotsigned', 'customcertelement_tte'),
+            'signedurl' => $file
+                ? (new \moodle_url('/mod/customcert/element/tte/signed.php', ['code' => $code]))->out(false)
+                : null,
+            'signedlabel' => $file ? get_string('verifysigneddocument', 'customcertelement_tte') : null,
+        ];
+    }
+
+    /**
      * Generates a 10-digit code of random letters and numbers.
      *
      * @return string

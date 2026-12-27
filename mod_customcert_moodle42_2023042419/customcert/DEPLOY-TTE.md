@@ -1,13 +1,16 @@
 # Read this before upgrading mod_customcert on a site that signs with TTE
 
-This copy of `mod_customcert` is **not stock**. Seven of its own files were changed for
-the TTE signing chain. Three of them exist so that learners are never emailed a
-certificate that nobody has signed yet; the other four make sure that deleting an issue
-also deletes what was signed for it. The TTE element (`element/tte/`) cannot do any of
-this on its own: by the time a certificate is emailed, or an issue is deleted, the
-decision has already been taken inside the module.
+This copy of `mod_customcert` is **not stock**. Several of its own files were changed for
+the TTE signing chain, in three groups: so that learners are never emailed a certificate
+that nobody has signed yet, so that deleting an issue also deletes what was signed for it,
+and so that the verification page does not call an unsigned certificate verified. The TTE
+element (`element/tte/`) cannot do any of this on its own: by the time a certificate is
+emailed, an issue is deleted or a code is verified, the decision has already been taken
+inside the module.
 
-## The seven files
+The count is deliberately not in this heading. It has been wrong twice.
+
+## The files that are not stock
 
 ### Holding the email
 
@@ -54,13 +57,44 @@ no guard of their own, because the only thing they call is `certificate::delete_
 which carries one. Either way the rule is the same: **no call into `element/tte/` from
 this module without a guard in front of it.**
 
+### Verifying a certificate
+
+Stock `verify_certificate.php` treats a code found in `customcert_issues` as proof and
+says **Verified**. On a TTE template that row exists from the day the certificate is
+issued, days or weeks before anybody signs it, so the one endpoint whose entire purpose is
+attesting that a document is genuine was vouching for documents that were not. A partly
+signed chain is the same problem: the stored PDF is real, unmarked, and not valid.
+
+| file | what was changed |
+|---|---|
+| `classes/certificate.php` | also holds `certificate::describe_tte_signature()`, the one place that asks whether a verified code names a finished document. Returns null for a certificate with no TTE element, so those verify exactly as before |
+| `verify_certificate.php` | selects the template id, its context id and the issue code, and asks that method about every match. This covers both the activity page and the site-wide form, which share the query |
+| `classes/output/verify_certificate_results.php` | carries a third state, `pending`: the code is real, the certificate is not signed yet. One unfinished match withholds "Verified" from the whole answer |
+| `classes/output/verify_certificate_result.php` | carries the link to the signed document, for a certificate that has one |
+| `templates/verify_certificate_results.mustache` | shows `pending` as a warning rather than green success or red failure |
+| `templates/verify_certificate_result.mustache` | renders that link |
+
+The warning text and the link label come from `customcertelement_tte`'s own language
+files, in English and Indonesian, and travel to the templates as plain strings. **Do not
+replace them with a `{{#str}}` naming `customcertelement_tte`:** these templates render on
+a page that serves guests on a site that may not have the subplugin, and a `{{#str}}` for a
+missing component is a fatal error there.
+
+There is no mobile output to change: `mobile/` holds only `pluginfile.php` and
+`styles.css`, and the app has no verification screen for this module.
+
+`element/tte/signed.php` already refused to serve an unfinished document and redirected to
+the verification page instead. Before this change that redirect landed on a page saying
+**Verified**, which was the worst of both: the reader was sent away from the file and then
+told the file was genuine.
+
 The `class_exists()` near the top of `classes/external.php` is **not** that guard: it is
 about `core_external\external_api` on Moodle 4.1 and has nothing to do with TTE.
 
 ## What happens if you upgrade over them
 
-**Installing a stock or newer `mod_customcert` overwrites all seven and silently
-restores both the unheld email and the leftover signed documents.** There is no error, no warning and nothing in the logs.
+**Installing a stock or newer `mod_customcert` overwrites all of them and silently
+restores the unheld email, the leftover signed documents and the false "Verified".** There is no error, no warning and nothing in the logs.
 What you would see instead, days later, is this:
 
 - learners receive, by email, a PDF stamped diagonally **PREVIEW** and banded along the
@@ -96,12 +130,13 @@ Without `--delete` it only prints, and even with it, it asks before deleting any
 ## If you must upgrade
 
 1. Upgrade into a copy, not over the live tree.
-2. Re-apply the seven changes above. Each file carries a `TTE DEPLOYMENT WARNING`
+2. Re-apply every change above. Each file carries a `TTE DEPLOYMENT WARNING`
    comment block at the top naming what must survive, so a three-way merge puts the
    warning in front of whoever resolves it.
-3. Check all seven before letting cron run again. Running
-   `element/tte/tests/issue_deletion_test.php` is the cheapest check on the four deletion
-   files; it fails on a reverted one by name. The cheapest check is to issue one
+3. Check all of them before letting cron run again. Running
+   `element/tte/tests/issue_deletion_test.php` and
+   `element/tte/tests/verification_test.php` is the cheapest check on the deletion and
+   verification files; the first fails on a reverted one by name. The cheapest check is to issue one
    certificate on a TTE activity and confirm no mail leaves until the last official has
    signed; then delete an issue of a signed certificate and confirm its stored PDF and
    its signature rows go with it.

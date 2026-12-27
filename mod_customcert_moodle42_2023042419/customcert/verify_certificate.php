@@ -93,12 +93,18 @@ if ($code) {
 
     // Ok, now check if the code is valid.
     $userfields = \mod_customcert\helper::get_all_user_name_fields('u');
-    $sql = "SELECT ci.id, u.id as userid, $userfields, co.id as courseid,
+    // ct.id and ct.contextid are here for the TTE signature check below: the signed
+    // document is kept in the template's context, keyed by issue id. ci.code is here so a
+    // finished certificate can be linked to.
+    $sql = "SELECT ci.id, ci.code, u.id as userid, $userfields, co.id as courseid,
                    co.fullname as coursefullname, c.id as certificateid,
-                   c.name as certificatename, c.verifyany
+                   c.name as certificatename, c.verifyany,
+                   ct.id as templateid, ct.contextid as templatecontextid
               FROM {customcert} c
               JOIN {customcert_issues} ci
                 ON c.id = ci.customcertid
+              JOIN {customcert_templates} ct
+                ON c.templateid = ct.id
               JOIN {course} co
                 ON c.course = co.id
               JOIN {user} u
@@ -123,6 +129,13 @@ if ($code) {
                         \customcertelement_expiry\element::has_expiry($issue->certificateid)) {
                 $issue->expiry = \customcertelement_expiry\element::get_expiry_html($issue->certificateid, $issue->userid);
             }
+
+            // Finding the code proves the certificate was issued. On a template carrying a
+            // TTE element it does not prove anybody has signed it, and this page must not
+            // say "Verified" about a document that is not yet valid. See the TTE warning on
+            // certificate::describe_tte_signature().
+            $issue->tte = \mod_customcert\certificate::describe_tte_signature((int) $issue->templateid,
+                (int) $issue->templatecontextid, (int) $issue->id, $issue->code);
         }
 
         $result->success = true;

@@ -52,6 +52,18 @@ class verify_certificate_results implements templatable, renderable {
     public $issues;
 
     /**
+     * @var bool The code was found, but what it names is not a valid document yet.
+     *
+     * A third state, between verified and not verified. The code is real and the
+     * certificate was issued; the officials named on it have not all signed. Saying
+     * "Verified" there is the defect this exists to prevent, and saying "Not verified"
+     * would be just as wrong - the code is genuine, and whoever typed it deserves to be
+     * told what is actually true about it. See
+     * \mod_customcert\certificate::describe_tte_signature().
+     */
+    public $pending = false;
+
+    /**
      * Constructor.
      *
      * @param \stdClass $result
@@ -64,6 +76,18 @@ class verify_certificate_results implements templatable, renderable {
             $this->message = get_string('notverified', 'customcert');
         }
         $this->issues = $result->issues;
+
+        // One unfinished certificate among the matches is enough to withhold "Verified"
+        // from the whole answer. A code matching several issues is rare - the code column
+        // is unique - but if it ever happens, the page must speak for the weakest of them
+        // rather than let a finished one vouch for the rest.
+        foreach ($this->issues as $issue) {
+            if (!empty($issue->tte) && empty($issue->tte->signed)) {
+                $this->pending = true;
+                $this->message = $issue->tte->message;
+                break;
+            }
+        }
     }
 
     /**
@@ -75,6 +99,7 @@ class verify_certificate_results implements templatable, renderable {
     public function export_for_template(\renderer_base $output) {
         $result = new \stdClass();
         $result->success = $this->success;
+        $result->pending = $this->pending;
         $result->message = $this->message;
         $result->issues = [];
         foreach ($this->issues as $issue) {
