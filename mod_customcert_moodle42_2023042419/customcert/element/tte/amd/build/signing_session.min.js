@@ -52,6 +52,8 @@ define([], function() {
             var submit = document.getElementById(config.submitid);
             var progress = document.getElementById('tte-signing-progress');
             var status = document.getElementById('tte-signing-status');
+            var panel = document.getElementById('tte-signing-panel');
+            var keepopen = document.getElementById('tte-signing-keepopen');
             var results = document.getElementById('tte-signing-results');
             var running = false;
 
@@ -226,17 +228,41 @@ define([], function() {
                     // come off first - without that the official would be told to reload
                     // for certificates they have just been told about by name.
                     var extra = (remaining === null) ? 0 : remaining - failed - deferred;
-                    var tail = config.strings.done;
-                    if (extra > 0) {
-                        tail += ' ' + fill(config.strings.morequeued, {count: extra});
+
+                    // The verdict first, and in colour. The panel used to stay the same
+                    // neutral blue whether every certificate had been signed or none had,
+                    // and the only thing said at the end was a tally - so an official who
+                    // had just signed five certificates was left reading numbers to work
+                    // out whether it had worked. Nothing on the page ever said it had.
+                    var verdict = config.strings.outcomeallsigned;
+                    var tone = 'alert-success';
+                    if (failed > 0 || deferred > 0) {
+                        verdict = (signed > 0)
+                            ? config.strings.outcomepartial
+                            : config.strings.outcomenonesigned;
+                        tone = (signed > 0) ? 'alert-warning' : 'alert-danger';
                     }
 
-                    render();
-                    say(fill(config.strings.summary, {
+                    var text = verdict + ' ' + fill(config.strings.summary, {
                         signed: signed,
                         failed: failed,
                         pending: deferred
-                    }) + ' ' + tail);
+                    });
+                    if (extra > 0) {
+                        text += ' ' + fill(config.strings.morequeued, {count: extra});
+                    }
+
+                    render();
+                    say(text);
+
+                    if (panel) {
+                        panel.className = 'alert ' + tone;
+                    }
+
+                    // The instruction to keep the tab open has just stopped being true.
+                    if (keepopen && keepopen.parentNode) {
+                        keepopen.parentNode.removeChild(keepopen);
+                    }
                 };
 
                 /**

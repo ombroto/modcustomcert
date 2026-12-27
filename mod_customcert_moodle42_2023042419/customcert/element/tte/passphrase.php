@@ -225,7 +225,13 @@ if (!$items) {
 
 // Said before anything starts, not after: a tab closed halfway leaves the signed ones
 // signed and the rest in the queue, and the official has to know that is the deal.
-echo $OUTPUT->notification(get_string('signingkeeptabopen', 'customcertelement_tte'), 'warning');
+//
+// Wrapped in something the module can find, because the moment signing finishes this
+// warning stops being true: an instruction to keep waiting, sitting above a line saying
+// the work is done, is read as the work not being done. The module takes it away.
+echo html_writer::div(
+    $OUTPUT->notification(get_string('signingkeeptabopen', 'customcertelement_tte'), 'warning'),
+    '', ['id' => 'tte-signing-keepopen']);
 
 // Said where the official will look for the button that does not work. The form's
 // submit control ships disabled and only the module enables it, so without JavaScript

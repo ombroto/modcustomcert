@@ -103,7 +103,12 @@ class signing_loop {
                     (object) ['signed' => '{signed}', 'failed' => '{failed}', 'pending' => '{pending}']),
                 'itemfailed' => get_string('signingitemfailed', 'customcertelement_tte',
                     (object) ['learnername' => '{learnername}', 'reason' => '{reason}']),
-                'done' => get_string('signingdone', 'customcertelement_tte'),
+                // Three verdicts rather than one "finished". A tally on its own makes
+                // the official do the arithmetic to find out whether anything went
+                // wrong, and the one thing they came here to learn is whether it worked.
+                'outcomeallsigned' => get_string('signingoutcomeallsigned', 'customcertelement_tte'),
+                'outcomepartial' => get_string('signingoutcomepartial', 'customcertelement_tte'),
+                'outcomenonesigned' => get_string('signingoutcomenonesigned', 'customcertelement_tte'),
                 'waiting' => get_string('signingwaiting', 'customcertelement_tte'),
                 'networkfailed' => get_string('signingnetworkfailed', 'customcertelement_tte'),
                 'verifying' => get_string('signingverifying', 'customcertelement_tte'),
