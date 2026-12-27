@@ -86,8 +86,24 @@ if ($deleteissue && $canmanage && confirm_sesskey()) {
         exit();
     }
 
-    // Delete the issue.
-    $DB->delete_records('customcert_issues', ['id' => $deleteissue, 'customcertid' => $customcert->id]);
+    // Delete the issue, together with the signed document and the signature rows that
+    // belong to it.
+    //
+    // ---------------------------------------------------------------------------------
+    // TTE DEPLOYMENT WARNING - do not revert this to delete_records()
+    // ---------------------------------------------------------------------------------
+    // This is the delete the report's bin icon runs, and it is the ordinary way issues are
+    // deleted on this site. A plain delete_records('customcert_issues', ...) here leaves
+    // the signed PDF in the customcertelement_tte/signedcertificate file area and the rows
+    // in customcert_tte_signature behind. certificate::delete_issues() carries the
+    // class_exists() guard, so this stays safe on a site without the subplugin.
+    //
+    // See DEPLOY-TTE.md in the plugin root before upgrading.
+    // ---------------------------------------------------------------------------------
+    if ($issue = $DB->get_record('customcert_issues',
+            ['id' => $deleteissue, 'customcertid' => $customcert->id])) {
+        \mod_customcert\certificate::delete_issues([(int) $issue->id], $context);
+    }
 
     // Redirect back to the manage templates page.
     redirect(new moodle_url('/mod/customcert/view.php', ['id' => $id]));

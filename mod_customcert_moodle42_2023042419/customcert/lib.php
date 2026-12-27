@@ -98,13 +98,28 @@ function customcert_delete_instance($id) {
         $template->delete();
     }
 
-    // Delete the customcert issues.
-    if (!$DB->delete_records('customcert_issues', ['customcertid' => $id])) {
+    // Delete the customcert issues, together with the signed documents and the signature
+    // rows that belong to them.
+    //
+    // ---------------------------------------------------------------------------------
+    // TTE DEPLOYMENT WARNING - do not revert this to delete_records()
+    // ---------------------------------------------------------------------------------
+    // The delete_area_files() below does clear the signed PDFs, because they live in this
+    // context, but nothing here clears customcert_tte_signature. Its rows are keyed by
+    // issue id, not by context, so deleting the activity used to leave them behind for
+    // good. certificate::delete_issues() removes both and carries the class_exists()
+    // guard, so this stays safe on a site without the subplugin.
+    //
+    // See DEPLOY-TTE.md in the plugin root before upgrading.
+    // ---------------------------------------------------------------------------------
+    $context = context_module::instance($cm->id);
+    $issueids = $DB->get_fieldset_select('customcert_issues', 'id', 'customcertid = :customcertid',
+        ['customcertid' => $id]);
+    if (!\mod_customcert\certificate::delete_issues($issueids, $context)) {
         return false;
     }
 
     // Delete any files associated with the customcert.
-    $context = context_module::instance($cm->id);
     $fs = get_file_storage();
     $fs->delete_area_files($context->id);
 
@@ -126,10 +141,32 @@ function customcert_reset_userdata($data) {
     $status = [];
 
     if (!empty($data->reset_customcert)) {
-        $sql = "SELECT cert.id
-                  FROM {customcert} cert
-                 WHERE cert.course = :courseid";
-        $DB->delete_records_select('customcert_issues', "customcertid IN ($sql)", ['courseid' => $data->courseid]);
+        // ---------------------------------------------------------------------------------
+        // TTE DEPLOYMENT WARNING - do not revert this to delete_records_select()
+        // ---------------------------------------------------------------------------------
+        // Resetting a course deletes its issues, and each issue may own a signed PDF in the
+        // customcertelement_tte/signedcertificate file area and rows in
+        // customcert_tte_signature. One delete_records_select() over the whole course left
+        // all of those behind. The loop is per activity because the signed documents live
+        // in the activity context, which the shared method needs in order to find them.
+        //
+        // See DEPLOY-TTE.md in the plugin root before upgrading.
+        // ---------------------------------------------------------------------------------
+        $customcerts = $DB->get_records('customcert', ['course' => $data->courseid], '', 'id');
+        foreach ($customcerts as $customcert) {
+            $issueids = $DB->get_fieldset_select('customcert_issues', 'id', 'customcertid = :customcertid',
+                ['customcertid' => $customcert->id]);
+            if (!$issueids) {
+                continue;
+            }
+
+            // A module without a course module is not something a reset should choke on, so
+            // the rows still go; only the stored documents cannot be found without a context.
+            $cm = get_coursemodule_from_instance('customcert', $customcert->id, $data->courseid);
+            $context = $cm ? context_module::instance($cm->id) : null;
+
+            \mod_customcert\certificate::delete_issues($issueids, $context);
+        }
         $status[] = ['component' => $componentstr, 'item' => get_string('deleteissuedcertificates', 'customcert'),
             'error' => false];
     }

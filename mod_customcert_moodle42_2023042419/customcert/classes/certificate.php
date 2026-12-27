@@ -597,6 +597,58 @@ class certificate {
     }
 
     /**
+     * Deletes issued certificates and everything that was kept for them.
+     *
+     * ---------------------------------------------------------------------------------
+     * TTE DEPLOYMENT WARNING - do not revert this method
+     * ---------------------------------------------------------------------------------
+     * An issue is not just a row. When the certificate carries a TTE element the issue
+     * also owns a signed PDF in the customcertelement_tte/signedcertificate file area and
+     * a set of rows in customcert_tte_signature, both keyed by the issue id. Deleting the
+     * row on its own leaves those behind with nothing pointing at them, and a later issue
+     * for the same learner - which may reuse the id on a restored site - can then be
+     * served that document instead of its own.
+     *
+     * Every path that deletes an issue goes through here: view.php, external.php,
+     * customcert_delete_instance() and customcert_reset_userdata(). Adding a fifth path
+     * means calling this method, not writing another delete_records().
+     *
+     * class_exists() because mod_customcert ships without this subplugin nearly
+     * everywhere. On a site that does not have it there is no signed document and no
+     * signature row to remove, and without the guard this path fatals the moment anyone
+     * deletes an issue - which is the ordinary way issues are deleted.
+     *
+     * See DEPLOY-TTE.md in the plugin root before upgrading.
+     * ---------------------------------------------------------------------------------
+     *
+     * @param array $issueids the customcert_issues ids to delete
+     * @param \context|null $context the certificate activity context, when it is known.
+     *                               Without it the signed documents cannot be located, so
+     *                               only the rows go; callers that can name the context
+     *                               should always pass it.
+     * @return bool true, as delete_records() does, including when there was nothing to do
+     */
+    public static function delete_issues(array $issueids, ?\context $context = null): bool {
+        global $DB;
+
+        $issueids = array_values(array_unique(array_map('intval', $issueids)));
+        if (!$issueids) {
+            return true;
+        }
+
+        if (class_exists('\customcertelement_tte\signed_store')) {
+            foreach ($issueids as $issueid) {
+                if ($context) {
+                    \customcertelement_tte\signed_store::delete($context, $issueid);
+                }
+                \customcertelement_tte\signature_log::delete_for_issue($issueid);
+            }
+        }
+
+        return $DB->delete_records_list('customcert_issues', 'id', $issueids);
+    }
+
+    /**
      * Generates a 10-digit code of random letters and numbers.
      *
      * @return string

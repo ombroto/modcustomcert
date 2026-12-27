@@ -189,7 +189,20 @@ class provider implements
             return;
         }
 
-        $DB->delete_records('customcert_issues', ['customcertid' => $cm->instance]);
+        // ---------------------------------------------------------------------------------
+        // TTE DEPLOYMENT WARNING - do not revert this to delete_records()
+        // ---------------------------------------------------------------------------------
+        // An erasure request that leaves the signed PDF in the
+        // customcertelement_tte/signedcertificate file area has not erased the certificate;
+        // the document carries the learner's name and their signed certificate itself.
+        // certificate::delete_issues() takes the document and the signature rows with the
+        // row, and carries the class_exists() guard for sites without the subplugin.
+        //
+        // See DEPLOY-TTE.md in the plugin root before upgrading.
+        // ---------------------------------------------------------------------------------
+        $issueids = $DB->get_fieldset_select('customcert_issues', 'id', 'customcertid = :customcertid',
+            ['customcertid' => $cm->instance]);
+        \mod_customcert\certificate::delete_issues($issueids, $context);
     }
 
     /**
@@ -210,7 +223,13 @@ class provider implements
                 continue;
             }
             $instanceid = $DB->get_field('course_modules', 'instance', ['id' => $context->instanceid], MUST_EXIST);
-            $DB->delete_records('customcert_issues', ['customcertid' => $instanceid, 'userid' => $userid]);
+
+            // The signed PDF and the signature rows go with the issue; see the TTE warning
+            // on delete_data_for_all_users_in_context() above.
+            $issueids = $DB->get_fieldset_select('customcert_issues', 'id',
+                'customcertid = :customcertid AND userid = :userid',
+                ['customcertid' => $instanceid, 'userid' => $userid]);
+            \mod_customcert\certificate::delete_issues($issueids, $context);
         }
     }
 
@@ -238,7 +257,11 @@ class provider implements
 
         $select = "customcertid = :customcertid AND userid $usersql";
         $params = ['customcertid' => $cm->instance] + $userparams;
-        $DB->delete_records_select('customcert_issues', $select, $params);
+
+        // The signed PDFs and the signature rows go with the issues; see the TTE warning on
+        // delete_data_for_all_users_in_context() above.
+        $issueids = $DB->get_fieldset_select('customcert_issues', 'id', $select, $params);
+        \mod_customcert\certificate::delete_issues($issueids, $context);
     }
 
     /**

@@ -16,9 +16,10 @@
 
 // TTE DEPLOYMENT WARNING - this file is not stock mod_customcert.
 //
-// delete_issue() removes the signed document and the signature rows that belong to
-// the issue it is deleting, so neither is left in the file area or the table with
-// nothing pointing at it.
+// delete_issue() deletes the issue through \mod_customcert\certificate::delete_issues(),
+// which removes the signed document and the signature rows that belong to it, so neither
+// is left in the file area or the table with nothing pointing at it. A plain
+// delete_records('customcert_issues', ...) here is the bug this replaced.
 //
 // Upgrading mod_customcert overwrites this file. Unlike the other three the loss is
 // not an unheld email: it is a signed PDF and a set of signature rows left behind for
@@ -259,22 +260,10 @@ class external extends external_api {
         self::validate_context($context);
         require_capability('mod/customcert:manage', $context);
 
-        // The signed PDF belongs to this issue, so it goes with it rather than
-        // lingering in the file area with nothing left pointing at it.
-        //
-        // class_exists() because mod_customcert ships without this subplugin nearly
-        // everywhere. On a site that does not have it there is no signed document and no
-        // signature row to remove, and without the guard this path fatals the moment
-        // anyone deletes an issue from the report - which is the ordinary way issues are
-        // deleted. The other three files this copy of mod_customcert changes have carried
-        // the same guard from the start; this one was missed.
-        if (class_exists('\customcertelement_tte\signing_progress')) {
-            \customcertelement_tte\signed_store::delete($context, (int) $issue->id);
-            \customcertelement_tte\signature_log::delete_for_issue((int) $issue->id);
-        }
-
-        // Delete the issue.
-        return $DB->delete_records('customcert_issues', ['id' => $issue->id]);
+        // Delete the issue, together with the signed document and the signature rows that
+        // belong to it. certificate::delete_issues() is the one place that knows what an
+        // issue owns; see the TTE warning on it.
+        return certificate::delete_issues([(int) $issue->id], $context);
     }
 
     /**
