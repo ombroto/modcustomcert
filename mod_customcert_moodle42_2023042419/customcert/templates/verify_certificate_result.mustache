@@ -50,8 +50,11 @@
     {{#expiry}}
         <li><strong>{{#str}}expireson, customcertelement_expiry{{/str}}:</strong> {{{.}}}</li>
     {{/expiry}}
-    {{! Only a fully signed certificate gets a link. The label comes with the URL instead
-        of a {{#str}} here, because it belongs to a subplugin this module ships without. }}
+    {{! Only a fully signed certificate gets a link. The label travels with the URL as
+        data rather than being looked up with the str helper here, because the string
+        belongs to an element this module ships without. Note for whoever edits this
+        comment next: a mustache comment ends at the first closing pair of braces, so a
+        pair written inside one puts the rest of the sentence on the page. }}
     {{#signedurl}}
         <li><a href="{{{.}}}">{{signedlabel}}</a></li>
     {{/signedurl}}
