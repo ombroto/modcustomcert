@@ -291,6 +291,44 @@ final class verification_test extends advanced_testcase {
     }
 
     /**
+     * An unknown code is answered, not redirected to a page that will refuse it.
+     *
+     * signed.php used to redirect an unmatched code to verify_certificate.php with no
+     * contextid. That page then defaults to the system context, where it demands either the
+     * site setting or the capability to verify any certificate - so somebody holding a
+     * printout with a mistyped or revoked code was told "you do not have permission",
+     * which is not what happened and says nothing about the document in their hand.
+     *
+     * Asserted on the source, because signed.php is a page and not a function. What is
+     * checked is the block itself: that it answers, and that it does not hand the reader on.
+     *
+     * @covers ::signed.php
+     */
+    public function test_an_unknown_code_is_answered_rather_than_redirected(): void {
+        $source = file_get_contents(__DIR__ . '/../signed.php');
+
+        $start = strpos($source, 'if (!$issue) {');
+        $this->assertNotFalse($start, 'signed.php must still handle a code it cannot find');
+
+        $end = strpos($source, "\n}", $start);
+        $block = substr($source, $start, $end - $start);
+
+        $this->assertStringContainsString('signednotfound', $block,
+            'the reader has to be told the certificate was not found');
+        $this->assertStringNotContainsString('redirect(', $block,
+            'and must not be sent to a page that will answer with a permission error');
+
+        // The string itself has to exist in both languages, or the page renders a
+        // bracketed placeholder at a member of the public.
+        $this->assertStringNotContainsString('[[', get_string('signednotfound', 'customcertelement_tte'));
+        foreach (['en', 'id'] as $language) {
+            $string = [];
+            include(__DIR__ . '/../lang/' . $language . '/customcertelement_tte.php');
+            $this->assertArrayHasKey('signednotfound', $string, $language . ' is missing the string');
+        }
+    }
+
+    /**
      * The rendered page says it, not just the data behind it.
      *
      * export_for_template() returning the right array proves nothing on its own: the

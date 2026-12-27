@@ -369,6 +369,15 @@ final class sign_ajax_test extends advanced_testcase {
             'verification must not be keyed to the first item of the queue');
         $this->assertStringContainsString('verdicts[item.elementid]', $code,
             'the loop must carry a verdict for each element');
+
+        // The panel must end up telling the official what happened. It is rendered blue,
+        // which reads as "working", and a refused passphrase used to leave it that colour -
+        // so an official sat waiting for a loop that had already stopped. All three
+        // colours have to be reachable from here.
+        foreach (['alert-danger', 'alert-success', 'alert-warning', 'alert-info'] as $tone) {
+            $this->assertStringContainsString($tone, $code,
+                'the loop has to be able to put the panel in ' . $tone);
+        }
     }
 
     /**
@@ -400,6 +409,21 @@ final class sign_ajax_test extends advanced_testcase {
         // renders a bare error code at an official.
         $this->assertArrayHasKey('morequeued', $all['strings']);
         $this->assertArrayHasKey(signing_session::REASON_TOO_MANY_FAILURES, $all['reasons']);
+
+        // The waiting count the page prints goes stale with the first signature, so the
+        // sentence travels to the loop with its number left as a token to rewrite. A
+        // sentence that arrived with the number already in it could not be updated.
+        $this->assertArrayHasKey('total', $all['strings']);
+        $this->assertStringContainsString('{count}', $all['strings']['total']);
+        $this->assertStringContainsString('tte-signing-remaining',
+            file_get_contents(__DIR__ . '/../passphrase.php'),
+            'the page must give that count an id for the loop to find');
+        $this->assertStringContainsString('tte-signing-remaining',
+            file_get_contents(__DIR__ . '/../sign.php'),
+            'and so must the central queue page');
+        $this->assertStringContainsString("getElementById('tte-signing-remaining')",
+            file_get_contents(__DIR__ . '/../amd/build/signing_session.min.js'),
+            'the built module, not just the source, has to look for it');
     }
 
     /**

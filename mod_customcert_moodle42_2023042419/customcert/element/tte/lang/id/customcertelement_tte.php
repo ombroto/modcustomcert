@@ -46,6 +46,7 @@ $string['eventpassphraserejected'] = 'Passphrase TTE ditolak';
 $string['eventpassphraseverified'] = 'Passphrase TTE diterima';
 $string['eventsigneraccessdenied'] = 'Tautan passphrase TTE dibuka oleh akun yang salah';
 $string['eventsigneruserset'] = 'Akun penanda tangan TTE ditetapkan';
+$string['signednotfound'] = 'Sertifikat tidak ditemukan atau sudah tidak berlaku';
 $string['signeruser'] = 'Akun penanda tangan (email atau nama pengguna)';
 $string['signeruser_help'] = 'Akun Moodle yang akan dipakai pejabat penanda tangan untuk masuk. Ketik alamat email atau nama penggunanya, lalu tekan tombol periksa untuk memastikan orangnya benar. Tautan hanya berfungsi untuk akun ini; yang disimpan adalah akunnya, bukan teks yang Anda ketik, sehingga ikatannya tetap utuh walau alamat emailnya berubah kemudian.';
 $string['signeruserambiguous'] = 'Lebih dari satu akun cocok dengan isian itu. Gunakan nama pengguna, bukan alamat email.';

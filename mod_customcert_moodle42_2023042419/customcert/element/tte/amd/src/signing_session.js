@@ -54,6 +54,7 @@ define([], function() {
             var status = document.getElementById('tte-signing-status');
             var panel = document.getElementById('tte-signing-panel');
             var keepopen = document.getElementById('tte-signing-keepopen');
+            var waiting = document.getElementById('tte-signing-remaining');
             var results = document.getElementById('tte-signing-results');
             var running = false;
 
@@ -199,6 +200,22 @@ define([], function() {
                 };
 
                 /**
+                 * Rewrites the "waiting for your signature" count at the top of the page.
+                 *
+                 * Printed by the page from the queue it was handed, which stops being true
+                 * with the first signature. The server answers every signature with what is
+                 * still waiting in this page's own scope, and that is the only number here
+                 * worth showing: it counts what this official's first signature has just
+                 * made eligible as well, which the list this loop was handed never knew
+                 * about.
+                 */
+                var showRemaining = function() {
+                    if (waiting && remaining !== null) {
+                        waiting.textContent = fill(config.strings.total, {count: remaining});
+                    }
+                };
+
+                /**
                  * Adds one line about a certificate that was not signed.
                  *
                  * @param {Object} item the queued certificate
@@ -254,6 +271,7 @@ define([], function() {
 
                     render();
                     say(text);
+                    showRemaining();
 
                     if (panel) {
                         panel.className = 'alert ' + tone;
@@ -321,6 +339,7 @@ define([], function() {
                             // whether this certificate was signed or refused.
                             if (result && typeof result.remaining === 'number') {
                                 remaining = result.remaining;
+                                showRemaining();
                             }
 
                             if (result && result.signed) {
@@ -402,6 +421,12 @@ define([], function() {
                 running = true;
                 say(config.strings.verifying);
 
+                // Back to neutral: the last attempt's refusal left this red, and the panel
+                // now describes an attempt that is under way rather than the one that failed.
+                if (panel) {
+                    panel.className = 'alert alert-info';
+                }
+
                 // Checked before the loop: a passphrase the service will turn down must
                 // not be tried against three hundred certificates, because each try spends
                 // one of the attempts this official's link has left.
@@ -441,6 +466,14 @@ define([], function() {
                         passphrase = null;
                         running = false;
                         say(typeof last === 'string' ? last : config.strings.networkfailed);
+
+                        // Red, because nothing is going to happen now. The panel stayed the
+                        // same neutral blue it carries while the session is working, so a
+                        // refused passphrase looked like a session still in progress and
+                        // the official sat waiting for a loop that had already stopped.
+                        if (panel) {
+                            panel.className = 'alert alert-danger';
+                        }
                         return;
                     }
 

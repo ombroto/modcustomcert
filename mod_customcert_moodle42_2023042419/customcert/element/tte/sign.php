@@ -95,8 +95,13 @@ if ($items) {
 echo $OUTPUT->header();
 
 echo html_writer::tag('p', get_string('signingintro', 'customcertelement_tte'));
+// Given an id because this number goes out of date the moment signing starts. The
+// endpoint answers every signature with what is still waiting in this page's scope, and
+// the module writes that here - otherwise the official reads "waiting: 40" at the top of
+// a page whose own progress line says all forty are done.
 echo html_writer::tag('p', html_writer::tag('strong',
-    get_string('signingtotal', 'customcertelement_tte', count($items))));
+    get_string('signingtotal', 'customcertelement_tte', count($items)),
+    ['id' => 'tte-signing-remaining']));
 
 // Across every activity by default, because that is the point of this page; the filter
 // is for an official who wants to finish one diklat at a time.

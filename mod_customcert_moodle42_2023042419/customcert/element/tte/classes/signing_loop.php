@@ -109,6 +109,9 @@ class signing_loop {
                 'outcomeallsigned' => get_string('signingoutcomeallsigned', 'customcertelement_tte'),
                 'outcomepartial' => get_string('signingoutcomepartial', 'customcertelement_tte'),
                 'outcomenonesigned' => get_string('signingoutcomenonesigned', 'customcertelement_tte'),
+                // The same sentence the page printed the count in, with the number left
+                // as a token so the module can rewrite it from the server's answer.
+                'total' => get_string('signingtotal', 'customcertelement_tte', '{count}'),
                 'waiting' => get_string('signingwaiting', 'customcertelement_tte'),
                 'networkfailed' => get_string('signingnetworkfailed', 'customcertelement_tte'),
                 'verifying' => get_string('signingverifying', 'customcertelement_tte'),

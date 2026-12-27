@@ -48,7 +48,23 @@ $issue = $DB->get_record_sql($sql, ['code' => $code]);
 $verifyurl = new moodle_url('/mod/customcert/verify_certificate.php', ['code' => $code]);
 
 if (!$issue) {
-    redirect($verifyurl);
+    // Said here rather than by sending the reader on to the verification page. That page
+    // defaults to the system context when it is not told one, and there is no context to
+    // tell it - the code matched nothing, so there is no activity behind it. At system
+    // context the page demands either the site setting or the capability to verify any
+    // certificate, so somebody holding a printout with a mistyped or revoked code was
+    // answered "you do not have permission", which is not what happened and tells them
+    // nothing about the document in their hand.
+    $PAGE->set_context(context_system::instance());
+    $PAGE->set_url(new moodle_url('/mod/customcert/element/tte/signed.php', ['code' => $code]));
+    $PAGE->set_pagelayout('popup');
+    $PAGE->set_title(get_string('signednotfound', 'customcertelement_tte'));
+    $PAGE->set_heading(get_string('signednotfound', 'customcertelement_tte'));
+
+    echo $OUTPUT->header();
+    echo $OUTPUT->notification(get_string('signednotfound', 'customcertelement_tte'), 'error');
+    echo $OUTPUT->footer();
+    exit;
 }
 
 $context = context::instance_by_id($issue->contextid, MUST_EXIST);

@@ -42,6 +42,7 @@ $string['eventpassphraserejected'] = 'TTE passphrase refused';
 $string['eventpassphraseverified'] = 'TTE passphrase accepted';
 $string['eventsigneraccessdenied'] = 'TTE passphrase link opened by the wrong account';
 $string['eventsigneruserset'] = 'TTE signing account set';
+$string['signednotfound'] = 'Certificate not found, or no longer valid';
 $string['signeruser'] = 'Signing account (email or username)';
 $string['signeruser_help'] = 'The Moodle account the signing official will log in with. Type their email address or their username and press the check button to confirm you have the right person. The link only works for this account; what is stored is the account itself, not the text typed here, so it keeps working if their email address later changes.';
 $string['signeruserambiguous'] = 'More than one account answers to that. Use the username instead of the email address.';
