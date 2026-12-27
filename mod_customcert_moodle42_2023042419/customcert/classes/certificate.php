@@ -645,6 +645,15 @@ class certificate {
             }
         }
 
+        // The number element's rows are the one thing here that is deliberately not
+        // deleted. The next number in a series is read from the highest one on record, so
+        // a row that went with its issue would drop the series back onto a number already
+        // printed on a certificate somebody is holding. The row stays and is only marked;
+        // see number_store::void_for_issues(), which sets out the rule in full.
+        if (class_exists('\customcertelement_number\number_store')) {
+            \customcertelement_number\number_store::void_for_issues($issueids);
+        }
+
         return $DB->delete_records_list('customcert_issues', 'id', $issueids);
     }
 

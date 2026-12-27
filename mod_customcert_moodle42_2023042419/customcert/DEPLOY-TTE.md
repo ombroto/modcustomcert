@@ -29,6 +29,10 @@ both behind with nothing pointing at them, and because issue ids are reused when
 is restored, a later learner's certificate can then be served a document signed for
 somebody else.
 
+It also owns a row in `customcert_number_issued` if the template has a number element, and
+that one is deliberately *not* deleted with it. See **Numbering a certificate** below for
+why, because the two rules pull in opposite directions and the reason matters.
+
 | file | what was changed |
 |---|---|
 | `classes/certificate.php` | **holds the shared method, `certificate::delete_issues()`.** It deletes the issue rows, the signed documents and the signature rows together, and it is the only place in the module allowed to delete an issue row directly |
@@ -56,6 +60,51 @@ is never entered. `view.php`, `lib.php`, `external.php` and `privacy/provider.ph
 no guard of their own, because the only thing they call is `certificate::delete_issues()`,
 which carries one. Either way the rule is the same: **no call into `element/tte/` from
 this module without a guard in front of it.**
+
+### Numbering a certificate
+
+The number element (`element/number`) prints a running number on each certificate and
+writes it down in `customcert_number_issued`, one row per certificate. Two things about it
+are not obvious and both have already gone wrong in production.
+
+**A number is never handed out twice, and never handed back.** The next number is the
+highest (or lowest) one on record, not a count of rows, so the record has to outlive the
+certificate. When an issue is deleted its row therefore **stays**, with `timevoided` set to
+the moment the issue went. Nothing reads that date to decide anything; it is there so that
+anyone reading the table can see why a number has no certificate behind it. Deleting the
+row instead would drop the series back onto a number that is already printed on a
+certificate somebody is holding, and the two would then be impossible to tell apart.
+`certificate::delete_issues()` does the voiding, behind
+`class_exists('\customcertelement_number\number_store')`. The only place rows are really
+deleted is `number_store::delete_for_element()`, when the element itself goes and there is
+no next number left to protect.
+
+An issue id that comes back - which is what a restored backup does - is served the number
+it already carries rather than a second one. The rule is about other certificates, not
+about this one.
+
+**Numbering runs under a lock.** Working the next number out is a read followed by a
+write, and two requests that read before either writes arrive at the same number. The
+unique index catches the loser, and retrying five times used to be the whole answer; a
+class of fifty finishing together was enough to exhaust it and seventeen learners were
+told their certificate could not be numbered. The read and the write now happen inside
+`\core\lock\lock_config::get_lock_factory('customcertelement_number')`, keyed by the
+element and the activity together, waiting up to ten seconds. The index and the retrying
+are both still there, as the last line of defence rather than the first.
+
+| file | what was changed |
+|---|---|
+| `element/number/classes/number_store.php` | holds the lock, the retry loop and `void_for_issues()`. The rule about burnt numbers is written out in full above that method |
+| `classes/certificate.php` | `delete_issues()` burns the numbers of the issues it deletes, instead of leaving the rows to be read as live |
+| `classes/template.php` | `generate_pdf()` hands over an already signed TTE document **before** any element is rendered. It used to render everything and then throw the drawing away, and each download of a signed certificate burnt another number |
+
+`php element/number/cli/number_load_test.php --processes=50` asks one series for fifty
+numbers from fifty processes at once, which is the failure this was all for and the one
+thing PHPUnit cannot reproduce - a test process holds one database connection, where the
+lock is re-entrant and every acquire succeeds. It numbers a scratch series of its own
+(element 0 of activity 0) and clears up after itself, so it is safe to run on a live site.
+With the lock removed it refuses roughly half the fifty; with the lock it hands out fifty
+consecutive numbers in about a second.
 
 ### Verifying a certificate
 

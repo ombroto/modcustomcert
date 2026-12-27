@@ -378,6 +378,40 @@ class template {
             }
 
             $filename = clean_filename($filename . '.pdf');
+
+            // A certificate that is already signed in full is handed over as it stands,
+            // before a single element is rendered. Rendering it first and then throwing
+            // the drawing away - which is what the block at the end of this method used
+            // to do on its own - costs more than wasted work: an element may hand out
+            // something it cannot take back. The number element allocates the next number
+            // in its series the moment it is rendered, so every download of an already
+            // signed certificate burnt another number, and the series ran away from the
+            // certificates that were actually issued.
+            if (!$preview && !$forsigning && $this->has_tte_element()) {
+                $issue = $this->find_issue($user, $customcert, $issueid);
+                $stored = $issue
+                    ? \customcertelement_tte\signing_progress::completed_document(
+                        $this->get_context(), (int) $this->id, (int) $issue->id)
+                    : null;
+
+                if ($stored) {
+                    // The language was forced for the rendering that is not going to
+                    // happen, so put it back before leaving by this door too.
+                    if ($customcert && $userlang != $customcert->language) {
+                        mod_customcert_force_current_language($userlang);
+                    }
+
+                    $content = $stored->get_content();
+
+                    if ($return) {
+                        return $content;
+                    }
+
+                    certificate::send_pdf_content($content, $filename, $deliveryoption);
+                    return;
+                }
+            }
+
             // Loop through the pages and display their content.
             // If a TTE (electronic signature) element is found, remember it so the
             // complete document can be sent for signing once all pages are rendered.
@@ -515,6 +549,39 @@ class template {
     }
 
     /**
+     * Finds the issue a render is for, when there is one.
+     *
+     * The one reader of this is whether a signed document exists, and both doors that ask
+     * - the early handover before the pages are drawn and the fallback after - have to
+     * resolve the same issue or they will disagree about the same certificate.
+     *
+     * @param \stdClass $user the user the certificate is for
+     * @param \stdClass|false $customcert the activity, or false when previewing a template
+     * @param int|null $issueid the issue the caller named, when it named one
+     * @return \stdClass|false the issue row, or false when this render has no issue behind it
+     */
+    protected function find_issue(\stdClass $user, $customcert, ?int $issueid = null) {
+        global $DB;
+
+        if (!$customcert) {
+            return false;
+        }
+
+        if ($issueid !== null) {
+            // Matched on the learner and the activity as well as the id, so a caller that
+            // names an issue belonging to someone else gets the watermark rather than
+            // another learner's signed certificate.
+            return $DB->get_record('customcert_issues',
+                ['id' => $issueid, 'customcertid' => $customcert->id, 'userid' => $user->id]);
+        }
+
+        $issues = $DB->get_records('customcert_issues',
+            ['customcertid' => $customcert->id, 'userid' => $user->id], 'id DESC', '*', 0, 1);
+
+        return $issues ? reset($issues) : false;
+    }
+
+    /**
      * Returns the bytes a learner is handed for a certificate carrying a TTE element.
      *
      * A learner's download never signs. Signing needs the official's own passphrase, which
@@ -538,22 +605,9 @@ class template {
      */
     protected function get_certificate_document(\pdf $pdf, \stdClass $user, $customcert,
             ?int $issueid = null): string {
-        global $DB;
 
         $context = $this->get_context();
-        $issue = false;
-
-        if ($customcert && $issueid !== null) {
-            // Matched on the learner and the activity as well as the id, so a caller that
-            // names an issue belonging to someone else gets the watermark rather than
-            // another learner's signed certificate.
-            $issue = $DB->get_record('customcert_issues',
-                ['id' => $issueid, 'customcertid' => $customcert->id, 'userid' => $user->id]);
-        } else if ($customcert) {
-            $issues = $DB->get_records('customcert_issues',
-                ['customcertid' => $customcert->id, 'userid' => $user->id], 'id DESC', '*', 0, 1);
-            $issue = $issues ? reset($issues) : false;
-        }
+        $issue = $this->find_issue($user, $customcert, $issueid);
 
         if ($issue) {
             // The one rule, read from the one place that holds it, so this reader and the

@@ -203,7 +203,8 @@ class external_test extends advanced_testcase {
         foreach (['classes/certificate.php', 'classes/external.php', 'view.php', 'lib.php',
                 'classes/privacy/provider.php', 'verify_certificate.php',
                 'classes/output/verify_certificate_results.php',
-                'templates/verify_certificate_results.mustache'] as $file) {
+                'templates/verify_certificate_results.mustache', 'classes/template.php',
+                'element/number/classes/number_store.php'] as $file) {
             $this->assertStringContainsString($file, $deploy, $file . ' is missing from DEPLOY-TTE.md');
         }
 

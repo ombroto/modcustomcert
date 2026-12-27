@@ -52,7 +52,11 @@ class element_test extends advanced_testcase {
         $record->font = 'times';
         $record->fontsize = 12;
         $record->colour = '#000000';
+        $record->posx = 0;
+        $record->posy = 0;
         $record->width = 0;
+        $record->refpoint = 0;
+        $record->sequence = 1;
         $record->alignment = 'L';
         $record->timecreated = time();
         $record->timemodified = time();

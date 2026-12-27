@@ -119,6 +119,39 @@ final class learner_download_test extends advanced_testcase {
     }
 
     /**
+     * Adds a number element to the certificate's page, so the fixture hands out numbers too.
+     *
+     * @param stdClass $fixture the certificate built by build_issued_certificate()
+     * @return int the customcert_elements id of the number element
+     */
+    protected function add_number_element(stdClass $fixture): int {
+        global $DB;
+
+        // The page the signers are on, not just any page of the template: the generator
+        // makes one of its own and the fixture adds a second.
+        $pageid = $DB->get_field('customcert_elements', 'pageid',
+            ['id' => $fixture->elementids[0]], MUST_EXIST);
+
+        return (int) $DB->insert_record('customcert_elements', (object) [
+            'pageid' => $pageid,
+            'name' => 'Number',
+            'element' => 'number',
+            'data' => json_encode(['startfrom' => 1, 'digits' => 3, 'direction' => 'increment']),
+            'font' => 'times',
+            'fontsize' => 12,
+            'colour' => '#000000',
+            'posx' => 0,
+            'posy' => 0,
+            'width' => 0,
+            'refpoint' => 0,
+            'alignment' => 'L',
+            'sequence' => 3,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+    }
+
+    /**
      * A certificate nobody has signed yet is handed out with the preview marks, and nothing is written.
      */
     public function test_an_unsigned_certificate_is_served_watermarked(): void {
@@ -175,6 +208,52 @@ final class learner_download_test extends advanced_testcase {
         signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'SIGNEDBYTES');
 
         $this->assertSame('SIGNEDBYTES', $fixture->template->generate_pdf(false, $fixture->userid, true));
+    }
+
+    /**
+     * Serving a signed document must not spend anything the elements hand out.
+     *
+     * The stored document used to be fetched after every element had been rendered and the
+     * rendering then thrown away. The number element hands out the next number in its
+     * series the moment it renders, so each download of an already signed certificate burnt
+     * one, and the series ran away from the certificates that had actually been issued.
+     */
+    public function test_serving_a_signed_document_hands_out_no_number(): void {
+        global $DB;
+
+        $fixture = $this->build_issued_certificate();
+        $elementid = $this->add_number_element($fixture);
+
+        $this->record_signed($fixture, $fixture->elementids[0]);
+        $this->record_signed($fixture, $fixture->elementids[1]);
+        signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'SIGNEDBYTES');
+
+        $served = $fixture->template->generate_pdf(false, $fixture->userid, true);
+        $fixture->template->generate_pdf(false, $fixture->userid, true);
+
+        $this->assertSame('SIGNEDBYTES', $served);
+        $this->assertSame(0, $DB->count_records('customcert_number_issued', ['elementid' => $elementid]));
+    }
+
+    /**
+     * A certificate that still has to be signed is rendered, so its number is handed out once.
+     *
+     * The contrast with the signed case: the elements really do run here, and the number
+     * they settle on belongs to this certificate from now on however often it is opened.
+     */
+    public function test_an_unsigned_certificate_is_numbered_once_and_keeps_it(): void {
+        global $DB;
+
+        $fixture = $this->build_issued_certificate();
+        $elementid = $this->add_number_element($fixture);
+
+        $fixture->template->generate_pdf(false, $fixture->userid, true);
+        $fixture->template->generate_pdf(false, $fixture->userid, true);
+
+        $rows = $DB->get_records('customcert_number_issued', ['elementid' => $elementid]);
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($fixture->issueid, (int) reset($rows)->issueid);
     }
 
     /**
