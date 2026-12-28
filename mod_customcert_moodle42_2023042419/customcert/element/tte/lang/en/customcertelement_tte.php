@@ -138,7 +138,9 @@ $string['privacy:metadata'] = 'The TTE plugin records which Moodle account signs
 $string['signtext'] = 'Signature text';
 $string['signtext_help'] = 'The line of information the signing service prints with the visible signature, for example the name and title of the signing official. Leave it empty to let the service decide what to show.';
 $string['signtimeout'] = 'Signing timeout (seconds)';
-$string['signtimeout_desc'] = 'How long to wait for the signing service before giving up. A request that is still running after this is abandoned, so the person downloading gets an error instead of a page that never finishes. Values below 5 are ignored and 60 is used instead.';
+$string['signtimeout_desc'] = 'How long to wait for the signing service before giving up. A request that is still running after this is abandoned, so the person signing gets an error instead of a page that never finishes.'
+    . ' Keep this below the timeout of any proxy or load balancer in front of this site - typically 60 seconds. Whichever gives up first is the one the official hears from, and a proxy answers with an error page rather than with a reason this plugin can explain.'
+    . ' Values below 5 are ignored and 50 is used instead.';
 $string['signauthfailed'] = 'The TTE service turned the request away before it reached your passphrase, so nothing could be signed. The most likely cause is the API account configured for this site, but this answer has been seen carrying other meanings too - please ask the site administrator to check the TTE service settings and quote the details below. This is not a problem with your passphrase. Details: {$a}';
 $string['signfailed'] = 'Signing the certificate via the TTE service failed: {$a}';
 $string['signrefusedunknown'] = 'The TTE service refused to sign the certificate and did not say why. Please report these details to the site administrator: {$a}';
@@ -157,9 +159,15 @@ $string['signingoutcomeallsigned'] = 'Done. Every certificate has been signed.';
 $string['signingoutcomenonesigned'] = 'Nothing was signed.';
 $string['signingoutcomepartial'] = 'Finished, but not everything was signed.';
 $string['signingfilter'] = 'Activity';
+$string['signinggatewaytimeout'] = 'The signing service took too long to answer, and the connection was cut off while waiting for it. Wait a few minutes and try again.'
+    . ' Nothing was signed.';
 $string['signinghttpsrequired'] = 'Certificates can only be signed over a secure (https) connection, because your passphrase travels with every signing request. This site is reached over plain http, so signing is switched off here. Ask the site administrator to move the site to https.';
 $string['signingintro'] = 'These certificates are waiting for your electronic signature. Type the passphrase of your electronic certificate once, and this page signs them one by one. Your passphrase is not stored anywhere: it is held only by this page, for as long as it is open.';
 $string['signingitemfailed'] = '{$a->learnername}: {$a->reason}';
+$string['signinginterrupted'] = 'The connection was lost before the answer arrived. This certificate may well have been signed anyway, so do not sign it again:'
+    . ' reload this page and it will show what is still waiting for you.';
+$string['signinginterruptedslow'] = 'The signing service took too long to answer, and the connection was cut off while waiting for it. This certificate may well have been signed'
+    . ' anyway, so do not sign it again: reload this page and it will show what is still waiting for you.';
 $string['signingkeeptabopen'] = 'Keep this tab open until signing has finished. If you close it or leave this page, the certificates already signed stay signed and the rest go back into your queue for next time.';
 $string['signingnetworkfailed'] = 'This site could not be reached, so this certificate was not signed. It stays in your queue.';
 $string['signingneedsjs'] = 'Signing needs JavaScript, which is switched off in this browser. The start button stays disabled until it is on, so that your passphrase is never sent anywhere it would not be used. Switch JavaScript on for this site and reload the page.';

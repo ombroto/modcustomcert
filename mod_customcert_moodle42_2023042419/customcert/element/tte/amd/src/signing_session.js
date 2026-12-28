@@ -39,6 +39,17 @@ define([], function() {
     /** @var {Number} Milliseconds to wait before asking again for a certificate being signed. */
     var RETRY_DELAY = 2000;
 
+    /**
+     * @var {Number[]} Statuses a gateway sends when the service behind it did not answer.
+     *
+     * A proxy in front of this site gives up on a slow signing service before the site
+     * does and answers for it, with an html error page rather than the json this endpoint
+     * sends. The site was plainly reachable - it is the thing that answered - so saying
+     * the site could not be reached sends the official looking for a network fault that
+     * is not there.
+     */
+    var GATEWAY_STATUSES = [502, 503, 504];
+
     return {
 
         /**
@@ -156,8 +167,41 @@ define([], function() {
                     body: body,
                     credentials: 'same-origin'
                 }).then(function(response) {
+                    // Before the body, because the body of a gateway's error page is not
+                    // json and response.json() rejects with a parse error that says
+                    // nothing about what went wrong. The status does.
+                    if (!response.ok) {
+                        var failure = new Error('HTTP ' + response.status);
+                        failure.status = response.status;
+                        throw failure;
+                    }
+
                     return response.json();
                 });
+            };
+
+            /**
+             * Says what a request that never came back means, in words for an official.
+             *
+             * @param {Error} failure whatever the request rejected with
+             * @param {Boolean} signing true when the request was signing a certificate
+             * @return {String}
+             */
+            var describeFailure = function(failure, signing) {
+                var gateway = failure && GATEWAY_STATUSES.indexOf(failure.status) !== -1;
+
+                if (!signing) {
+                    // Nothing was being signed, so nothing may have happened: say what
+                    // went wrong and leave it there.
+                    return gateway ? config.strings.gatewaytimeout : config.strings.networkfailed;
+                }
+
+                // A signing request that did not come back may still have been carried
+                // out: the service signs, and only then does the answer have to travel
+                // back through whatever dropped it. Telling the official the certificate
+                // is unsigned would be a guess, and the guess that makes them sign it
+                // again. What they can do is ask the server, which knows.
+                return gateway ? config.strings.signinterruptedslow : config.strings.signinterrupted;
             };
 
             /**
@@ -314,8 +358,8 @@ define([], function() {
                                         ? answer.message
                                         : config.strings.networkfailed);
                                 next();
-                            }).catch(function() {
-                                verdicts[item.elementid] = config.strings.networkfailed;
+                            }).catch(function(failure) {
+                                verdicts[item.elementid] = describeFailure(failure, false);
                                 next();
                             });
                         return;
@@ -382,14 +426,15 @@ define([], function() {
                             note(item, explain(reason));
                             render();
                             next();
-                        }).catch(function() {
-                            // The site could not be reached, or answered something that is
-                            // not the JSON this endpoint sends. Nothing is known about
-                            // whether it signed, so the certificate is left alone: the
-                            // server decides that when it is asked again.
+                        }).catch(function(failure) {
+                            // The site could not be reached, or a gateway answered for it
+                            // with something that is not the JSON this endpoint sends.
+                            // Nothing is known about whether it signed, so the certificate
+                            // is left alone: the server decides that when it is asked
+                            // again, and the message says to go and ask it.
                             queue.shift();
                             failed++;
-                            note(item, config.strings.networkfailed);
+                            note(item, describeFailure(failure, true));
                             render();
                             next();
                         });
@@ -495,8 +540,8 @@ define([], function() {
                                 ? answer.message
                                 : config.strings.networkfailed;
                             prove(index + 1);
-                        }).catch(function() {
-                            proved[elementid] = config.strings.networkfailed;
+                        }).catch(function(failure) {
+                            proved[elementid] = describeFailure(failure, false);
                             prove(index + 1);
                         });
                 };

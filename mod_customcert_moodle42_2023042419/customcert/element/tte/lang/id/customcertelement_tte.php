@@ -142,7 +142,9 @@ $string['privacy:metadata'] = 'Plugin TTE mencatat akun Moodle mana yang menanda
 $string['signtext'] = 'Teks tanda tangan';
 $string['signtext_help'] = 'Baris keterangan yang dicetak layanan penandatanganan bersama tanda tangan yang terlihat, misalnya nama dan jabatan pejabat penanda tangan. Kosongkan agar layanan yang menentukan apa yang ditampilkan.';
 $string['signtimeout'] = 'Batas waktu penandatanganan (detik)';
-$string['signtimeout_desc'] = 'Berapa lama menunggu layanan penandatanganan sebelum menyerah. Permintaan yang masih berjalan setelah batas ini dibatalkan, sehingga pengunduh menerima pesan galat alih-alih halaman yang tidak pernah selesai dimuat. Nilai di bawah 5 diabaikan dan 60 yang dipakai.';
+$string['signtimeout_desc'] = 'Berapa lama menunggu layanan penandatanganan sebelum menyerah. Permintaan yang masih berjalan setelah batas ini dibatalkan, sehingga penanda tangan menerima pesan galat alih-alih halaman yang tidak pernah selesai dimuat.'
+    . ' Nilai ini harus lebih kecil daripada batas tunggu proxy atau load balancer di depan situs ini - lazimnya 60 detik. Yang menyerah lebih dulu itulah yang terdengar oleh pejabat, dan proxy menjawab dengan halaman galat, bukan dengan alasan yang bisa dijelaskan plugin ini.'
+    . ' Nilai di bawah 5 diabaikan dan 50 yang dipakai.';
 $string['signauthfailed'] = 'Layanan TTE menolak permintaan ini sebelum sampai ke passphrase Anda, sehingga tidak ada yang dapat ditandatangani. Penyebab yang paling mungkin adalah akun API yang dikonfigurasi untuk situs ini, tetapi jawaban seperti ini pernah pula berarti hal lain - mohon minta administrator situs memeriksa pengaturan layanan TTE sambil menyebutkan rincian di bawah. Ini bukan masalah pada passphrase Anda. Rincian: {$a}';
 $string['signfailed'] = 'Penandatanganan sertifikat melalui layanan TTE gagal: {$a}';
 $string['signrefusedunknown'] = 'Layanan TTE menolak menandatangani sertifikat ini tanpa menyebutkan alasannya. Mohon laporkan rincian berikut kepada administrator situs: {$a}';
@@ -161,9 +163,15 @@ $string['signingoutcomeallsigned'] = 'Berhasil. Semua sertifikat telah ditandata
 $string['signingoutcomenonesigned'] = 'Tidak ada sertifikat yang ditandatangani.';
 $string['signingoutcomepartial'] = 'Selesai, tetapi tidak semuanya berhasil ditandatangani.';
 $string['signingfilter'] = 'Kegiatan';
+$string['signinggatewaytimeout'] = 'Layanan penandatanganan terlalu lama menjawab, dan sambungan terputus selagi menunggunya. Tunggu beberapa menit lalu coba lagi.'
+    . ' Tidak ada yang ditandatangani.';
 $string['signinghttpsrequired'] = 'Sertifikat hanya dapat ditandatangani melalui koneksi aman (https), karena passphrase Anda ikut terkirim pada setiap permintaan penandatanganan. Situs ini diakses melalui http biasa, sehingga penandatanganan dimatikan di sini. Mintalah administrator situs memindahkan situs ini ke https.';
 $string['signingintro'] = 'Sertifikat berikut menunggu tanda tangan elektronik Anda. Ketik passphrase sertifikat elektronik Anda satu kali, lalu halaman ini akan menandatanganinya satu per satu. Passphrase Anda tidak disimpan di mana pun: hanya dipegang oleh halaman ini selama halaman ini terbuka.';
 $string['signingitemfailed'] = '{$a->learnername}: {$a->reason}';
+$string['signinginterrupted'] = 'Sambungan terputus sebelum jawabannya datang. Sertifikat ini bisa saja tetap berhasil ditandatangani, jadi jangan menandatanganinya lagi:'
+    . ' muat ulang halaman ini dan halaman akan menampilkan sisa antrean Anda.';
+$string['signinginterruptedslow'] = 'Layanan penandatanganan terlalu lama menjawab, dan sambungan terputus selagi menunggunya. Sertifikat ini bisa saja tetap berhasil'
+    . ' ditandatangani, jadi jangan menandatanganinya lagi: muat ulang halaman ini dan halaman akan menampilkan sisa antrean Anda.';
 $string['signingkeeptabopen'] = 'Biarkan tab ini tetap terbuka sampai penandatanganan selesai. Bila ditutup atau Anda meninggalkan halaman ini, sertifikat yang sudah ditandatangani tetap tersimpan dan sisanya kembali masuk antrean Anda untuk lain waktu.';
 $string['signingnetworkfailed'] = 'Situs ini tidak dapat dihubungi, sehingga sertifikat ini belum ditandatangani. Sertifikat ini tetap berada di antrean Anda.';
 $string['signingneedsjs'] = 'Penandatanganan memerlukan JavaScript, yang sedang dimatikan di peramban ini. Tombol mulai tetap nonaktif sampai JavaScript dinyalakan, supaya passphrase Anda tidak pernah terkirim ke tempat yang tidak memakainya. Nyalakan JavaScript untuk situs ini lalu muat ulang halaman.';

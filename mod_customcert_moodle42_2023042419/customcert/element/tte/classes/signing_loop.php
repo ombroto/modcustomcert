@@ -114,6 +114,15 @@ class signing_loop {
                 'total' => get_string('signingtotal', 'customcertelement_tte', '{count}'),
                 'waiting' => get_string('signingwaiting', 'customcertelement_tte'),
                 'networkfailed' => get_string('signingnetworkfailed', 'customcertelement_tte'),
+                // What a gateway in front of this site says when the signing service did
+                // not answer it in time. Kept apart from networkfailed because the site
+                // was reachable - it is the thing that answered - and because a signing
+                // request that was cut off may have been carried out all the same, which
+                // is the one case where telling the official nothing happened would be
+                // both wrong and expensive.
+                'gatewaytimeout' => get_string('signinggatewaytimeout', 'customcertelement_tte'),
+                'signinterrupted' => get_string('signinginterrupted', 'customcertelement_tte'),
+                'signinterruptedslow' => get_string('signinginterruptedslow', 'customcertelement_tte'),
                 'verifying' => get_string('signingverifying', 'customcertelement_tte'),
                 'verified' => get_string('signingverified', 'customcertelement_tte'),
                 'morequeued' => get_string('signingmorequeued', 'customcertelement_tte',

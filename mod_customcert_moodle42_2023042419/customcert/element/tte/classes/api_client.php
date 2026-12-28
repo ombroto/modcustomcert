@@ -38,7 +38,7 @@ class api_client {
     const STATUS_TIMEOUT = 10;
 
     /** @var int seconds allowed for signing when the setting says nothing usable. */
-    const DEFAULT_SIGN_TIMEOUT = 60;
+    const DEFAULT_SIGN_TIMEOUT = 50;
 
     /**
      * Sends a PDF to the TTE signing service and returns the signed PDF.

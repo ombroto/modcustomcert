@@ -378,6 +378,95 @@ final class sign_ajax_test extends advanced_testcase {
             $this->assertStringContainsString($tone, $code,
                 'the loop has to be able to put the panel in ' . $tone);
         }
+
+        // The status has to be read before the body. A proxy that gave up on a slow
+        // signing service answers with an html error page; response.json() then rejects
+        // with a parse error, and the official was told this site could not be reached -
+        // by the site, which had plainly answered.
+        // On the statements, not on the prose: the comment above them names both, so
+        // matching the first mention of each would compare two comments.
+        $guard = strpos($code, 'if (!response.ok) {');
+        $parse = strpos($code, 'return response.json();');
+        $this->assertNotFalse($guard, 'the response status must be checked');
+        $this->assertNotFalse($parse);
+        $this->assertLessThan($parse, $guard, 'the status must be read before the body');
+        $this->assertStringContainsString('GATEWAY_STATUSES', $code);
+
+        foreach ([502, 503, 504] as $gateway) {
+            $this->assertStringContainsString((string) $gateway, $code,
+                'a gateway answering ' . $gateway . ' has to be told apart from a lost connection');
+        }
+
+        // An interrupted signing request may have been carried out, so none of the three
+        // places that catch one may fall back to the message that says it was not.
+        $this->assertSame(3, substr_count($code, 'describeFailure('),
+            'describeFailure is defined once and used by all three catch blocks');
+        $this->assertStringContainsString('config.strings.signinterrupted', $code);
+        $this->assertStringContainsString('config.strings.signinterruptedslow', $code);
+        $this->assertStringContainsString('config.strings.gatewaytimeout', $code);
+    }
+
+    /**
+     * The loop is handed a sentence for every way a request can fail to come back.
+     *
+     * The module names these on config.strings, so a key the server does not send shows
+     * the official the word "undefined" at the moment their signing run breaks.
+     *
+     * @covers \customcertelement_tte\signing_loop::config
+     */
+    public function test_the_loop_is_given_a_sentence_for_every_kind_of_failure(): void {
+        $fixture = $this->build_queue(1);
+        $items = signing_queue::items_for_user($fixture->officialid);
+        $config = signing_loop::config($items);
+
+        foreach (['networkfailed', 'gatewaytimeout', 'signinterrupted', 'signinterruptedslow'] as $key) {
+            $this->assertArrayHasKey($key, $config['strings']);
+            $this->assertNotEmpty($config['strings'][$key]);
+            $this->assertStringNotContainsString('[[', $config['strings'][$key],
+                $key . ' has no string behind it');
+        }
+
+        // The two that follow an interrupted signature have to send the official to the
+        // server rather than tell them what it did, because nothing here knows that.
+        foreach (['signinterrupted', 'signinterruptedslow'] as $key) {
+            $this->assertStringContainsString('reload', strtolower($config['strings'][$key]),
+                $key . ' must ask the official to reload rather than state an outcome');
+            $this->assertStringNotContainsString('was not signed', $config['strings'][$key]);
+        }
+
+        // And the one that did not sign anything may still say so.
+        $this->assertStringContainsString('not signed',
+            strtolower($config['strings']['networkfailed']));
+    }
+
+    /**
+     * The signing timeout has to expire before the proxy in front of the site does.
+     *
+     * At equal values the proxy wins, answers with an html error page, and the official is
+     * told the site could not be reached. The plugin giving up first is what makes the
+     * difference between a reason and a riddle.
+     *
+     * @covers \customcertelement_tte\api_client
+     */
+    public function test_the_signing_timeout_leaves_room_under_a_proxy(): void {
+        $this->assertLessThan(60, api_client::DEFAULT_SIGN_TIMEOUT,
+            'the fallback must give up before a 60 second proxy does');
+        $this->assertSame(50, api_client::DEFAULT_SIGN_TIMEOUT);
+
+        // The value a fresh install is given, read from the settings page itself. There is
+        // no accessor for it: admin_setting_configtext takes it as an argument and keeps
+        // it to itself, and adding a function for a test to call would be a seam carved
+        // into shipped code for no other reason.
+        $settings = file_get_contents(__DIR__ . '/../settings.php');
+        $this->assertSame(1, preg_match(
+            '/signtimeout.*?get_string\(\'signtimeout_desc\'.*?\),\s*(\d+),\s*PARAM_INT/s',
+            $settings, $matches), 'the signtimeout default could not be read from settings.php');
+        $this->assertLessThan(60, (int) $matches[1],
+            'the default a fresh install gets must give up before a 60 second proxy does');
+
+        $description = get_string('signtimeout_desc', 'customcertelement_tte');
+        $this->assertStringContainsString('proxy', strtolower($description),
+            'the setting has to say what it must stay under');
     }
 
     /**

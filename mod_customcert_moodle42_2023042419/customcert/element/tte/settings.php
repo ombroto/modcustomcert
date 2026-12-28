@@ -54,7 +54,7 @@ $settings->add(new admin_setting_configpasswordunmask('customcertelement_tte/api
 
 $settings->add(new admin_setting_configtext('customcertelement_tte/signtimeout',
     get_string('signtimeout', 'customcertelement_tte'),
-    get_string('signtimeout_desc', 'customcertelement_tte'), 60, PARAM_INT));
+    get_string('signtimeout_desc', 'customcertelement_tte'), 50, PARAM_INT));
 
 $settings->add(new admin_setting_configtext('customcertelement_tte/tokenexpirydays',
     get_string('tokenexpirydays', 'customcertelement_tte'),

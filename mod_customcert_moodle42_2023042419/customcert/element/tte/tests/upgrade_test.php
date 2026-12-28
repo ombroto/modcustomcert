@@ -194,7 +194,13 @@ final class upgrade_test extends advanced_testcase {
         require_once($CFG->libdir . '/upgradelib.php');
         require_once($CFG->dirroot . '/mod/customcert/element/tte/db/upgrade.php');
 
-        $this->assertTrue(xmldb_customcertelement_tte_upgrade(2026122700));
+        // The version this plugin ships, read from version.php rather than written here.
+        // Hard-coding it made this test pass only until the next step was added, and then
+        // it failed as a downgrade - which is not what it is here to catch.
+        $plugin = new \stdClass();
+        require(__DIR__ . '/../version.php');
+
+        $this->assertTrue(xmldb_customcertelement_tte_upgrade((int) $plugin->version));
     }
 
     /**
@@ -238,4 +244,61 @@ final class upgrade_test extends advanced_testcase {
                 "$tablename differs between a fresh install and an upgraded site");
         }
     }
+    /**
+     * Runs just the signing-timeout step, from the version before it.
+     *
+     * @param mixed $stored what the site has in the setting, or null to leave it unset
+     * @return int|false what it holds afterwards
+     */
+    protected function run_the_timeout_step($stored) {
+        global $CFG;
+
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/mod/customcert/element/tte/db/upgrade.php');
+
+        if ($stored === null) {
+            unset_config('signtimeout', 'customcertelement_tte');
+        } else {
+            set_config('signtimeout', $stored, 'customcertelement_tte');
+        }
+
+        set_config('version', 2026122704, 'customcertelement_tte');
+        xmldb_customcertelement_tte_upgrade(2026122704);
+
+        return get_config('customcertelement_tte', 'signtimeout');
+    }
+
+    /**
+     * A site still on the old 60 second default is moved under the proxy's own timeout.
+     *
+     * Sixty is also the usual timeout of a proxy in front of a site, and at equal values
+     * the proxy gives up first: it answers with an html error page, the browser cannot
+     * read it as the json the endpoint sends, and the official is told this site could
+     * not be reached - by the site, which had just answered them.
+     */
+    public function test_the_old_default_timeout_is_moved_below_a_proxy(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame('50', $this->run_the_timeout_step(60));
+    }
+
+    /**
+     * A number an administrator chose is theirs, however it compares with the new default.
+     */
+    public function test_a_timeout_somebody_chose_is_left_alone(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame('90', $this->run_the_timeout_step(90));
+        $this->assertSame('30', $this->run_the_timeout_step(30));
+    }
+
+    /**
+     * A site that never had the setting is left without it, so the fallback still decides.
+     */
+    public function test_an_unset_timeout_stays_unset(): void {
+        $this->resetAfterTest();
+
+        $this->assertFalse($this->run_the_timeout_step(null));
+    }
+
 }

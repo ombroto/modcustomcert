@@ -208,5 +208,23 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026122700, 'customcertelement', 'tte');
     }
 
+    if ($oldversion < 2026122800) {
+
+        // The signing timeout used to default to 60 seconds, which is also the usual
+        // timeout of a proxy or load balancer sitting in front of a site. Whichever gives
+        // up first is the one the official hears from, and at equal values that was the
+        // proxy: it answered with an html error page, the browser could not read it as
+        // the json this plugin sends, and the official was told the site could not be
+        // reached. Fifty leaves the plugin to give up first, with a reason it can explain.
+        //
+        // Only a value that is still exactly the old default is moved. A number an
+        // administrator chose is theirs, however it compares with this one.
+        if ((int) get_config('customcertelement_tte', 'signtimeout') === 60) {
+            set_config('signtimeout', 50, 'customcertelement_tte');
+        }
+
+        upgrade_plugin_savepoint(true, 2026122800, 'customcertelement', 'tte');
+    }
+
     return true;
 }
