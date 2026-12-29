@@ -789,4 +789,130 @@ class email_certificate_task_test extends advanced_testcase {
         $this->assertEquals($student->email, $emails[0]->to, 'Email recipient is incorrect.');
     }
 
+    /**
+     * Builds an activity with one page, one element and one issue, and returns both ids.
+     *
+     * @return stdClass customcertid, issueid and courseid
+     */
+    protected function build_issued_certificate(): stdClass {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($user->id, $course->id);
+
+        $customcert = $this->getDataGenerator()->create_module('customcert',
+            ['course' => $course->id, 'emailstudents' => 1]);
+
+        $template = new stdClass();
+        $template->id = $customcert->templateid;
+        $template->name = 'A template';
+        $template->contextid = context_course::instance($course->id)->id;
+        $template = new template($template);
+
+        $element = new stdClass();
+        $element->pageid = $template->add_page();
+        $element->name = 'Image';
+        $DB->insert_record('customcert_elements', $element);
+
+        $issueid = \mod_customcert\certificate::issue_certificate($customcert->id, $user->id);
+
+        return (object) [
+            'customcertid' => (int) $customcert->id,
+            'issueid' => (int) $issueid,
+            'courseid' => (int) $course->id,
+            'cmid' => (int) $customcert->cmid,
+        ];
+    }
+
+    /**
+     * A task queued for an activity that has since been deleted finishes, rather than failing for ever.
+     *
+     * An adhoc task outlives the thing it was queued for. The task asked for the context
+     * of the activity row without checking that the row was there, so a deleted activity
+     * made it throw a coding_exception - which cron reads as a failure, so it ran the task
+     * again, and again, with the same result every time and no way out but emptying the
+     * queue by hand.
+     *
+     * @covers \mod_customcert\task\email_certificate_task::execute
+     */
+    public function test_a_task_for_a_deleted_activity_finishes_quietly(): void {
+        global $DB;
+
+        $fixture = $this->build_issued_certificate();
+
+        course_delete_module($fixture->cmid);
+        $this->assertFalse($DB->record_exists('customcert', ['id' => $fixture->customcertid]));
+
+        $sink = $this->redirectEmails();
+        $task = new email_certificate_task();
+        $task->set_custom_data((object) [
+            'issueid' => $fixture->issueid,
+            'customcertid' => $fixture->customcertid,
+        ]);
+
+        ob_start();
+        $task->execute();
+        $output = ob_get_clean();
+
+        $this->assertStringContainsString((string) $fixture->customcertid, $output);
+        $this->assertCount(0, $sink->get_messages());
+    }
+
+    /**
+     * A task queued for an issue that has since been deleted finishes too.
+     *
+     * The activity is still there; only the certificate is gone, which is what the bin
+     * icon on the recipients report does. Past this point the task hands a null user to
+     * cron_setup_user() and fails from there.
+     *
+     * @covers \mod_customcert\task\email_certificate_task::execute
+     */
+    public function test_a_task_for_a_deleted_issue_finishes_quietly(): void {
+        global $DB;
+
+        $fixture = $this->build_issued_certificate();
+
+        \mod_customcert\certificate::delete_issues([$fixture->issueid],
+            \context_module::instance($fixture->cmid));
+        $this->assertFalse($DB->record_exists('customcert_issues', ['id' => $fixture->issueid]));
+        $this->assertTrue($DB->record_exists('customcert', ['id' => $fixture->customcertid]));
+
+        $sink = $this->redirectEmails();
+        $task = new email_certificate_task();
+        $task->set_custom_data((object) [
+            'issueid' => $fixture->issueid,
+            'customcertid' => $fixture->customcertid,
+        ]);
+
+        ob_start();
+        $task->execute();
+        $output = ob_get_clean();
+
+        $this->assertStringContainsString((string) $fixture->issueid, $output);
+        $this->assertCount(0, $sink->get_messages());
+    }
+
+    /**
+     * A task for a certificate that is still there still sends, so the guards let work through.
+     *
+     * Two guards that returned early for everything would pass both tests above and send
+     * nothing at all, for ever, with no error to show for it.
+     *
+     * @covers \mod_customcert\task\email_certificate_task::execute
+     */
+    public function test_a_task_for_a_certificate_that_exists_still_sends(): void {
+        $fixture = $this->build_issued_certificate();
+
+        $sink = $this->redirectEmails();
+        $task = new email_certificate_task();
+        $task->set_custom_data((object) [
+            'issueid' => $fixture->issueid,
+            'customcertid' => $fixture->customcertid,
+        ]);
+        $task->execute();
+
+        $this->assertCount(1, $sink->get_messages());
+    }
+
 }

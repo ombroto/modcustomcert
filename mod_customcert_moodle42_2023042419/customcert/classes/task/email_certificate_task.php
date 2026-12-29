@@ -82,6 +82,17 @@ class email_certificate_task extends \core\task\adhoc_task {
 
         $customcert = $DB->get_record_sql($sql, ['id' => $customcertid]);
 
+        // An adhoc task outlives the thing it was queued for. Deleting the activity, the
+        // template or the course leaves this task in the queue with nothing to send, and
+        // the next line but one asked for the context of a row that is not there: a
+        // coding_exception, which cron treats as a failure and so runs again, failing the
+        // same way for ever. There is nothing to send and nothing to correct, so the task
+        // is finished rather than failed.
+        if (!$customcert) {
+            mtrace('Certificate activity ' . $customcertid . ' no longer exists; nothing to email.');
+            return;
+        }
+
         // The renderers used for sending emails.
         $page = new \moodle_page();
         $htmlrenderer = $page->get_renderer('mod_customcert', 'email', 'htmlemail');
@@ -113,6 +124,16 @@ class email_certificate_task extends \core\task\adhoc_task {
                  WHERE ci.customcertid = :customcertid
                    AND ci.id = :issueid";
         $user = $DB->get_record_sql($sql, ['customcertid' => $customcertid, 'issueid' => $issueid]);
+
+        // The same again, one row further in. The issue can be deleted on its own - the
+        // bin icon on the recipients report does exactly that - and the account the
+        // certificate was issued to can be deleted with it, either of which leaves this
+        // query with nothing. cron_setup_user() below is given null for a user and the
+        // task fails from there on, every run.
+        if (!$user) {
+            mtrace('Certificate issue ' . $issueid . ' no longer exists; nothing to email.');
+            return;
+        }
 
         // Create a directory to store the PDF we will be sending.
         $tempdir = make_temp_directory('certificate/attachment');

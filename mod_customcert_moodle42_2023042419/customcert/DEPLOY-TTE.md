@@ -16,7 +16,7 @@ The count is deliberately not in this heading. It has been wrong twice.
 
 | file | what was changed |
 |---|---|
-| `classes/task/email_certificate_task.php` | refuses to send, and refuses to set `emailed`, while a certificate carrying a TTE element is not completely signed |
+| `classes/task/email_certificate_task.php` | refuses to send, and refuses to set `emailed`, while a certificate carrying a TTE element is not completely signed. It also returns early when the activity or the issue it was queued for has since been deleted - **that part has nothing to do with TTE**, so whoever re-applies this file after an upgrade must not drop it as subplugin-specific: without it a task for a deleted certificate throws, cron reads the throw as a failure, and it runs again every cron run for ever |
 | `classes/task/issue_certificates_task.php` | does not queue that mail when the issue is created; the mail is queued later, by the signing session, once the last official has signed |
 | `classes/template.php` | serves the stored, fully signed PDF when there is one, and a watermarked PREVIEW when there is not; it no longer calls the signing service on a learner's behalf |
 
