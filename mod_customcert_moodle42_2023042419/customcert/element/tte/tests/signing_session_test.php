@@ -114,6 +114,8 @@ final class signing_session_test extends advanced_testcase {
         return (object) [
             'template' => new \mod_customcert\template($record),
             'context' => $context,
+            'customcertid' => (int) $customcert->id,
+            'courseid' => (int) $course->id,
             'issueid' => $issueid,
             'learnerid' => (int) $learner->id,
             'elementids' => $elementids,
@@ -440,4 +442,151 @@ final class signing_session_test extends advanced_testcase {
         $this->assertSame(0, $DB->count_records_select(signer_store::TABLE, $DB->sql_like('token', ':p'),
             ['p' => '%' . self::PASSPHRASE . '%']));
     }
+    /**
+     * Issues the same certificate to one more learner, so a run has more than one to sign.
+     *
+     * @param stdClass $fixture the certificate built by build_issued_certificate()
+     * @return int the new customcert_issues id
+     */
+    protected function issue_to_another_learner(stdClass $fixture): int {
+        global $DB;
+
+        $learner = $this->getDataGenerator()->create_and_enrol(
+            get_course($fixture->courseid), 'student');
+
+        return (int) $DB->insert_record('customcert_issues', (object) [
+            'customcertid' => $fixture->customcertid,
+            'userid' => $learner->id,
+            'code' => \mod_customcert\certificate::generate_code(),
+            'emailed' => 0,
+            'timecreated' => time(),
+        ]);
+    }
+
+    /**
+     * A signature clears the failures counted before it, so one bad patch cannot stop a queue.
+     *
+     * Driven through the real sign_one(), because the reset being correct in the limiter
+     * and never called from the signing path is the way this would quietly not work.
+     */
+    public function test_a_signature_clears_the_failures_counted_before_it(): void {
+        $fixture = $this->build_issued_certificate(1);
+        $second = $this->issue_to_another_learner($fixture);
+
+        // One certificate the service fails on.
+        capturing_signing_session::$throw = new \moodle_exception('signservicefailed',
+            'customcertelement_tte');
+        $failure = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertFalse($failure->signed);
+        $this->assertSame('signservicefailed', $failure->reason);
+        $this->assertSame(1, (int) \cache::make('customcertelement_tte', 'signfailurerate')
+            ->get((string) $fixture->elementids[0]));
+
+        // And the next one it signs.
+        capturing_signing_session::$throw = null;
+        $success = capturing_signing_session::sign_one($fixture->officials[0], $second,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertTrue($success->signed);
+        $this->assertSame(0, (int) \cache::make('customcertelement_tte', 'signfailurerate')
+            ->get((string) $fixture->elementids[0]));
+        $this->assertFalse(rate_limiter::sign_failures_exhausted($fixture->elementids[0]));
+    }
+
+    /**
+     * A failure that reaches the service is still counted, so the ceiling has not been lost.
+     */
+    public function test_a_failure_is_still_counted_against_the_hourly_ceiling(): void {
+        $fixture = $this->build_issued_certificate(1);
+
+        capturing_signing_session::$throw = new \moodle_exception('signservicefailed',
+            'customcertelement_tte');
+
+        // Filled to one short of the ceiling by hand, so the test spends one real attempt
+        // rather than ten: what is being checked is that the attempt still counts.
+        $cache = \cache::make('customcertelement_tte', 'signfailurerate');
+        $cache->set((string) $fixture->elementids[0], rate_limiter::SIGN_FAILURES_PER_HOUR - 1);
+
+        capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+
+        $this->assertTrue(rate_limiter::sign_failures_exhausted($fixture->elementids[0]));
+
+        $refused = capturing_signing_session::sign_one($fixture->officials[0], $fixture->issueid,
+            $fixture->elementids[0], self::PASSPHRASE);
+        $this->assertSame(signing_session::REASON_TOO_MANY_FAILURES, $refused->reason);
+    }
+
+    /**
+     * Every code sign_one() can hand back has a sentence waiting for it in the loop's config.
+     *
+     * The failure this catches is the one that shipped: the config built its messages from
+     * the REASON_ constants only, so a signature that failed at the service came back as a
+     * code with no message, and the browser printed the code. An official was shown the
+     * word "signrefusedunknown" in English, in the middle of an Indonesian page, as the
+     * only account of why their certificate was not signed.
+     */
+    public function test_every_reason_sign_one_can_return_has_a_message(): void {
+        $fixture = $this->build_issued_certificate(1);
+        $items = signing_queue::items_for_user($fixture->officials[0]);
+        $config = signing_loop::config($items);
+
+        $codes = array_merge([
+            signing_session::REASON_NOT_BOUND,
+            signing_session::REASON_ALREADY_SIGNED,
+            signing_session::REASON_PREDECESSOR_UNSIGNED,
+            signing_session::REASON_NOT_VERIFIED,
+            signing_session::REASON_NO_PARTIAL,
+            signing_session::REASON_NOT_SIGNABLE,
+            signing_session::REASON_SIGNING_IN_PROGRESS,
+            signing_session::REASON_TOO_MANY_FAILURES,
+        ], signing_session::FAILURE_REASONS);
+
+        foreach ($codes as $code) {
+            $this->assertArrayHasKey($code, $config['reasons'], $code . ' has no message');
+            $message = $config['reasons'][$code];
+            $this->assertNotEmpty($message);
+            $this->assertStringNotContainsString('[[', $message, $code . ' has no string behind it');
+
+            // Not the server-side strings: those carry a {$a} of API detail, which is for
+            // an administrator reading a log. Unfilled here it would reach the official as
+            // the literal characters.
+            $this->assertStringNotContainsString('{$a', $message, $code . ' still carries a placeholder');
+            $this->assertNotSame($code, $message, $code . ' is being shown as its own code');
+        }
+
+        // And something to say when the code is one this list has never heard of.
+        $this->assertNotEmpty($config['strings']['reasonunknown']);
+        $this->assertStringNotContainsString('{$a', $config['strings']['reasonunknown']);
+    }
+
+    /**
+     * The loop is told which failures it may try again, and which it must not.
+     *
+     * Repeating a refusal that was about the passphrase would be guessing at one, which is
+     * the thing the attempts budget exists to stop; repeating this plugin's own hourly
+     * ceiling would be walking straight back into it.
+     */
+    public function test_the_loop_is_told_which_failures_may_be_tried_again(): void {
+        $fixture = $this->build_issued_certificate(1);
+        $items = signing_queue::items_for_user($fixture->officials[0]);
+        $config = signing_loop::config($items);
+
+        $this->assertSame(['signservicefailed', 'signrefusedunknown', 'signtransportfailed'],
+            $config['retryablereasons']);
+
+        foreach (['passphraserejected', 'signauthfailed', signing_session::REASON_TOO_MANY_FAILURES]
+                as $code) {
+            $this->assertNotContains($code, $config['retryablereasons'],
+                $code . ' must never be retried on its own');
+        }
+
+        // Everything retryable still has to be a code the server can actually return.
+        foreach ($config['retryablereasons'] as $code) {
+            $this->assertContains($code, signing_session::FAILURE_REASONS);
+        }
+    }
+
 }

@@ -73,6 +73,47 @@ class signing_session {
     /** @var string too much signing has failed on this element this hour; wait for the hour to roll. */
     const REASON_TOO_MANY_FAILURES = 'toomanyfailures';
 
+    /**
+     * @var string[] the error codes a signing attempt that reached the service can fail with.
+     *
+     * The REASON_ codes above are refusals this plugin decided on its own, before anything
+     * was sent. These are the other half: the errorcode of the exception the attempt threw,
+     * passed through by attempt_failed() untouched. Both halves reach the browser the same
+     * way and both need a sentence, which is what this list is for - signing_loop::config()
+     * reads it so that a code cannot be returned without a message existing for it. An
+     * official was shown the bare word "signrefusedunknown" because this list did not
+     * exist and the messages were built only from the constants above.
+     */
+    const FAILURE_REASONS = [
+        'signservicefailed',
+        'signrefusedunknown',
+        'signrequestrefused',
+        'signtransportfailed',
+        'signauthfailed',
+        'signfailed',
+        'passphraserejected',
+    ];
+
+    /**
+     * @var string[] the failures worth trying again without asking the official.
+     *
+     * The service fails for a moment and succeeds on a repeat often enough to matter - it
+     * was about one request in twenty under test - and an official who has to find the
+     * five failures in a run of three hundred and start again by hand is being asked to do
+     * the loop's job. These three are the ones where trying again is both sensible and
+     * safe: not one of them says anything about the passphrase, so repeating one cannot
+     * turn into guessing at it.
+     *
+     * Deliberately not here: passphraserejected and signauthfailed, which say the
+     * credentials are wrong and will say so again, and toomanyfailures, which is this
+     * plugin's own ceiling and would be walked straight back into.
+     */
+    const RETRYABLE_REASONS = [
+        'signservicefailed',
+        'signrefusedunknown',
+        'signtransportfailed',
+    ];
+
     /** @var string the lock factory that serialises signing one element of one issue. */
     const LOCK_TYPE = 'customcertelement_tte_sign';
 
@@ -283,6 +324,15 @@ class signing_session {
             // which is the harmless direction to fail in.
             signed_store::store($context, $issueid, $filename, $signed);
             signature_log::record_signed($issueid, $element, $order, $documentid, $userid);
+
+            // The hourly ceiling counts consecutive failures, not failures. A signature has
+            // just landed, so whatever ran out of patience before it was a passing fault
+            // and the count starts again. Without this, ten failures scattered over an hour
+            // stopped a queue of several hundred certificates that was otherwise signing
+            // perfectly: the ceiling exists to stop a channel that answers "no" over and
+            // over from being walked, and a channel that answers "yes" in between is not
+            // that channel.
+            rate_limiter::clear_sign_failures($elementid);
 
             // After both writes, and wrapped: the signature exists, the document is
             // stored, and the row is in. A log store that throws from here would unwind a

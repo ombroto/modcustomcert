@@ -104,4 +104,65 @@ class rate_limiter_test extends advanced_testcase {
 
         $this->assertTrue(rate_limiter::allow_sign_failure(12));
     }
+    /**
+     * A signature in between clears the count, so what is capped is consecutive failures.
+     *
+     * The ceiling exists to stop a channel that answers "no" over and over from being
+     * walked a few hundred times, because each of those answers can cost a real signing
+     * operation. It was counting every failure in the hour instead, so a queue of several
+     * hundred certificates signing perfectly well through a service that fails about one
+     * request in twenty collected ten scattered failures and stopped for the rest of the
+     * hour - with hundreds of certificates left and nothing wrong.
+     *
+     * @covers \customcertelement_tte\rate_limiter::clear_sign_failures
+     */
+    public function test_a_signature_in_between_clears_the_failure_count(): void {
+        $this->resetAfterTest();
+
+        for ($i = 0; $i < rate_limiter::SIGN_FAILURES_PER_HOUR; $i++) {
+            $this->assertTrue(rate_limiter::allow_sign_failure(70));
+            rate_limiter::clear_sign_failures(70);
+        }
+
+        // Ten failures, each followed by a signature, and the element is still signing.
+        $this->assertFalse(rate_limiter::sign_failures_exhausted(70));
+        $this->assertTrue(rate_limiter::allow_sign_failure(70));
+    }
+
+    /**
+     * Ten failures in a row with nothing signed between them still stop the element.
+     *
+     * The other half of the same rule, and the half the reset must not have given away.
+     *
+     * @covers \customcertelement_tte\rate_limiter::allow_sign_failure
+     */
+    public function test_failures_in_a_row_still_stop_at_the_ceiling(): void {
+        $this->resetAfterTest();
+
+        for ($i = 0; $i < rate_limiter::SIGN_FAILURES_PER_HOUR; $i++) {
+            $this->assertTrue(rate_limiter::allow_sign_failure(71));
+        }
+
+        $this->assertTrue(rate_limiter::sign_failures_exhausted(71));
+        $this->assertFalse(rate_limiter::allow_sign_failure(71));
+    }
+
+    /**
+     * Clearing one element's count leaves every other element's alone.
+     *
+     * @covers \customcertelement_tte\rate_limiter::clear_sign_failures
+     */
+    public function test_clearing_one_element_leaves_the_others_counted(): void {
+        $this->resetAfterTest();
+
+        rate_limiter::allow_sign_failure(72);
+        rate_limiter::allow_sign_failure(73);
+
+        rate_limiter::clear_sign_failures(72);
+
+        $cache = \cache::make('customcertelement_tte', 'signfailurerate');
+        $this->assertSame(0, (int) $cache->get('72'));
+        $this->assertSame(1, (int) $cache->get('73'));
+    }
+
 }

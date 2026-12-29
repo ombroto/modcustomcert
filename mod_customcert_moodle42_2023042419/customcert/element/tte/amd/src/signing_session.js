@@ -50,6 +50,12 @@ define([], function() {
      */
     var GATEWAY_STATUSES = [502, 503, 504];
 
+    /** @var {Number} How many extra passes the loop makes over certificates the service failed on. */
+    var MAX_SIGN_RETRIES = 2;
+
+    /** @var {Number} Milliseconds to let a faltering service recover before the next pass. */
+    var SIGN_RETRY_DELAY = 5000;
+
     return {
 
         /**
@@ -112,7 +118,12 @@ define([], function() {
                     // the word "null" at an official.
                     return config.strings.networkfailed;
                 }
-                return config.reasons[code] || code;
+                // Never the code itself. Every code this endpoint returns has a sentence
+                // in config.reasons, so falling through to one means this browser is
+                // running against a newer server - and "signrefusedunknown", printed raw
+                // in English on an Indonesian page, is worse than saying plainly that the
+                // reason is not recognised.
+                return config.reasons[code] || config.strings.reasonunknown;
             };
 
             /**
@@ -223,6 +234,21 @@ define([], function() {
                 var failed = 0;
                 var deferred = 0;
 
+                // Requests that never came back. The signature may well have landed - the
+                // service signs, and only then does the answer have to travel back through
+                // whatever dropped it - so these are counted apart from the failures. Put
+                // in with them, they made the summary say nothing had been signed directly
+                // above a line saying a certificate may well have been.
+                var uncertain = 0;
+
+                // Certificates the service failed on in a way worth another go, held back
+                // until the queue empties. They are not noted as failures while they are in
+                // here: a line naming a learner is the official's cue to do something by
+                // hand, and writing one for a certificate the loop is about to sign anyway
+                // is how a run of three hundred ends with five names that needed nothing.
+                var retrying = [];
+                var retries = 0;
+
                 // What the server last said was still waiting in this page's scope. The
                 // list this loop was handed is a snapshot of the queue as the page loaded,
                 // and signing from it changes the queue: an official holding two
@@ -237,7 +263,7 @@ define([], function() {
                 var render = function() {
                     if (progress) {
                         progress.textContent = fill(config.strings.progress, {
-                            done: signed + failed + deferred,
+                            done: signed + failed + deferred + uncertain,
                             total: total
                         });
                     }
@@ -278,6 +304,32 @@ define([], function() {
                 };
 
                 /**
+                 * Whether a refusal is one the loop may simply try again.
+                 *
+                 * The list comes from the server, which owns what the codes mean; this only
+                 * asks whether the code it was handed is in it.
+                 *
+                 * @param {String} code the reason the server gave
+                 * @return {Boolean}
+                 */
+                var worthRetrying = function(code) {
+                    var retryable = config.retryablereasons || [];
+
+                    return !!code && retryable.indexOf(code) !== -1;
+                };
+
+                /**
+                 * Gives up on the certificates that were held back for another try.
+                 */
+                var abandonRetries = function() {
+                    retrying.forEach(function(held) {
+                        failed++;
+                        note(held.item, explain(held.reason));
+                    });
+                    retrying = [];
+                };
+
+                /**
                  * Everything is done: the passphrase goes, and the tally is shown.
                  */
                 var finish = function() {
@@ -288,7 +340,7 @@ define([], function() {
                     // deferred are still in the server's count and are not news, so they
                     // come off first - without that the official would be told to reload
                     // for certificates they have just been told about by name.
-                    var extra = (remaining === null) ? 0 : remaining - failed - deferred;
+                    var extra = (remaining === null) ? 0 : remaining - failed - deferred - uncertain;
 
                     // The verdict first, and in colour. The panel used to stay the same
                     // neutral blue whether every certificate had been signed or none had,
@@ -297,11 +349,16 @@ define([], function() {
                     // out whether it had worked. Nothing on the page ever said it had.
                     var verdict = config.strings.outcomeallsigned;
                     var tone = 'alert-success';
-                    if (failed > 0 || deferred > 0) {
-                        verdict = (signed > 0)
+                    if (failed > 0 || deferred > 0 || uncertain > 0) {
+                        // An uncertain certificate counts as something having happened. The
+                        // run that produced one cannot be called "nothing was signed": the
+                        // next line of the same summary tells the official it may have
+                        // been, and the two together are a page contradicting itself at the
+                        // moment it is being read for an answer.
+                        verdict = (signed > 0 || uncertain > 0)
                             ? config.strings.outcomepartial
                             : config.strings.outcomenonesigned;
-                        tone = (signed > 0) ? 'alert-warning' : 'alert-danger';
+                        tone = (signed > 0 || uncertain > 0) ? 'alert-warning' : 'alert-danger';
                     }
 
                     var text = verdict + ' ' + fill(config.strings.summary, {
@@ -309,6 +366,9 @@ define([], function() {
                         failed: failed,
                         pending: deferred
                     });
+                    if (uncertain > 0) {
+                        text += ' ' + fill(config.strings.summaryuncertain, {count: uncertain});
+                    }
                     if (extra > 0) {
                         text += ' ' + fill(config.strings.morequeued, {count: extra});
                     }
@@ -332,6 +392,29 @@ define([], function() {
                  */
                 var next = function() {
                     if (!queue.length) {
+                        // The queue is empty, but some of it may be waiting for another go.
+                        // The service fails for a moment and succeeds on a repeat often
+                        // enough that leaving those to the official means handing them a
+                        // list of names to work through by hand.
+                        //
+                        // Signing twice is not the risk it looks like: the server takes a
+                        // lock per certificate and answers alreadysigned to anything that
+                        // arrives after a signature has landed, so the worst a repeat of a
+                        // request that did get through can do is come back refused.
+                        if (retrying.length && retries < MAX_SIGN_RETRIES && passphrase) {
+                            retries++;
+                            say(fill(config.strings.retrying, {count: retrying.length}));
+                            queue = retrying.map(function(held) {
+                                return held.item;
+                            });
+                            retrying = [];
+                            window.setTimeout(next, SIGN_RETRY_DELAY);
+                            return;
+                        }
+
+                        // Out of goes, or no passphrase left to use. Now they are failures,
+                        // and now the official is told about them by name.
+                        abandonRetries();
                         finish();
                         return;
                     }
@@ -420,6 +503,19 @@ define([], function() {
                                 return;
                             }
 
+                            // A fault at the service rather than an answer about this
+                            // certificate. It comes off the queue so the rest of the run is
+                            // not held up behind it, and goes into the pile the loop walks
+                            // again once the queue is empty. Not counted and not named yet:
+                            // it is only a failure if every pass fails.
+                            if (worthRetrying(reason)) {
+                                queue.shift();
+                                retrying.push({item: item, reason: reason});
+                                render();
+                                next();
+                                return;
+                            }
+
                             // Every other code means stop asking about this one in this pass.
                             queue.shift();
                             failed++;
@@ -433,7 +529,7 @@ define([], function() {
                             // is left alone: the server decides that when it is asked
                             // again, and the message says to go and ask it.
                             queue.shift();
-                            failed++;
+                            uncertain++;
                             note(item, describeFailure(failure, true));
                             render();
                             next();

@@ -154,6 +154,27 @@ class rate_limiter {
     }
 
     /**
+     * Forgets an element's failed signing attempts, because one has just succeeded.
+     *
+     * What the ceiling is for is a channel that answers "no" over and over: every one of
+     * those answers can cost the service a real signing operation, so a few hundred of them
+     * must not be walkable. A channel that answers "yes" in between is not that channel.
+     * Counting without this reset made the ceiling a cap on failures per hour rather than
+     * on consecutive failures, and a queue of several hundred certificates signing
+     * perfectly well through an unreliable service - about one request in twenty failed
+     * under test - hit ten scattered failures and stopped for the rest of the hour.
+     *
+     * Called only after a signature is recorded, which is the only evidence that the
+     * channel is working. Nothing else may call it: a reset on any other outcome would
+     * hand back exactly the budget the ceiling is there to withhold.
+     *
+     * @param int $elementid the TTE element that has just signed something
+     */
+    public static function clear_sign_failures(int $elementid): void {
+        \cache::make('customcertelement_tte', 'signfailurerate')->delete((string) $elementid);
+    }
+
+    /**
      * Records one passphrase check by an account and says whether it may go ahead.
      *
      * The five attempts a signer row holds are a budget for being wrong about the

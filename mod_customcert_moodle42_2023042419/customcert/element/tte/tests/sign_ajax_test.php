@@ -404,6 +404,36 @@ final class sign_ajax_test extends advanced_testcase {
         $this->assertStringContainsString('config.strings.signinterrupted', $code);
         $this->assertStringContainsString('config.strings.signinterruptedslow', $code);
         $this->assertStringContainsString('config.strings.gatewaytimeout', $code);
+
+        // A code with no message must never reach the page as itself. An official was
+        // shown the bare word "signrefusedunknown" as the whole account of why their
+        // certificate was not signed.
+        $this->assertStringNotContainsString('config.reasons[code] || code', $code,
+            'an unrecognised code must not be printed as itself');
+        $this->assertStringContainsString('config.strings.reasonunknown', $code);
+
+        // The loop gives a faltering service another go before it names a learner: two
+        // extra passes, five seconds apart, and only for the codes the server says are
+        // worth it.
+        $this->assertStringContainsString('MAX_SIGN_RETRIES = 2', $code);
+        $this->assertStringContainsString('SIGN_RETRY_DELAY = 5000', $code);
+        $this->assertStringContainsString('config.retryablereasons', $code);
+        $this->assertStringContainsString('worthRetrying(reason)', $code);
+
+        // A certificate waiting for another go is not a failure yet, so the line naming
+        // its learner is written only once the passes have run out.
+        $this->assertStringContainsString('retrying.push(', $code,
+            'a retryable failure has to be held back rather than counted');
+        $this->assertSame(1, preg_match('/abandonRetries\(\);\s*finish\(\);/', $code),
+            'the held-back certificates must be given up on immediately before the tally');
+
+        // An interrupted request is counted apart from the failures: the signature may
+        // well have landed, and counting it as a failure is what let the summary say
+        // nothing was signed directly above a line saying something may have been.
+        $this->assertStringContainsString('uncertain++', $code);
+        $this->assertStringContainsString('config.strings.summaryuncertain', $code);
+        $this->assertStringContainsString('signed > 0 || uncertain > 0', $code,
+            'an uncertain certificate must not read as "nothing was signed"');
     }
 
     /**
@@ -419,7 +449,8 @@ final class sign_ajax_test extends advanced_testcase {
         $items = signing_queue::items_for_user($fixture->officialid);
         $config = signing_loop::config($items);
 
-        foreach (['networkfailed', 'gatewaytimeout', 'signinterrupted', 'signinterruptedslow'] as $key) {
+        foreach (['networkfailed', 'gatewaytimeout', 'signinterrupted', 'signinterruptedslow',
+                'reasonunknown', 'retrying', 'summaryuncertain'] as $key) {
             $this->assertArrayHasKey($key, $config['strings']);
             $this->assertNotEmpty($config['strings'][$key]);
             $this->assertStringNotContainsString('[[', $config['strings'][$key],

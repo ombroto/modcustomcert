@@ -74,6 +74,21 @@ class signing_loop {
             $reasons[$code] = get_string('reason_' . $code, 'customcertelement_tte');
         }
 
+        // The other half of the vocabulary: the errorcode of an attempt that reached the
+        // service and failed there. sign_one() returns these exactly as the REASON_ codes
+        // are returned, and the browser looks every one of them up in this same map - so
+        // for as long as this loop built the map from the constants alone, an official
+        // whose signature failed at the service was shown the bare word
+        // "signrefusedunknown" where a sentence should have been.
+        //
+        // Their own strings, not the signservicefailed family the server-side code uses:
+        // those carry a {$a} of API detail, which is for an administrator reading a log
+        // and not for an official reading a queue. The detail can also repeat whatever the
+        // service chose to say back, and what it was sent was a passphrase.
+        foreach (signing_session::FAILURE_REASONS as $code) {
+            $reasons[$code] = get_string('reason_' . $code, 'customcertelement_tte');
+        }
+
         $queue = [];
         foreach ($items as $item) {
             $queue[] = [
@@ -93,6 +108,11 @@ class signing_loop {
             'inputid' => form\signing_form::INPUT_ID,
             'submitid' => form\signing_form::SUBMIT_ID,
             'retryreason' => signing_session::REASON_SIGNING_IN_PROGRESS,
+            // Which failures the loop may try again on its own, decided here rather than
+            // in the browser: the server owns what the codes mean, and a list in the
+            // module would be a second copy of that to drift from. The browser only has
+            // to know whether the code it was handed is in it.
+            'retryablereasons' => array_values(signing_session::RETRYABLE_REASONS),
             'reasons' => $reasons,
             'strings' => [
                 // The numbers are filled in by the loop, so the placeholders travel as
@@ -126,6 +146,22 @@ class signing_loop {
                 'verifying' => get_string('signingverifying', 'customcertelement_tte'),
                 'verified' => get_string('signingverified', 'customcertelement_tte'),
                 'morequeued' => get_string('signingmorequeued', 'customcertelement_tte',
+                    (object) ['count' => '{count}']),
+                // Shown for a code this list does not have a sentence for. Printing the
+                // code itself is what this replaces: "signrefusedunknown" tells an
+                // official nothing they can act on, and tells them in English on an
+                // Indonesian page.
+                'reasonunknown' => get_string('reason_unknown', 'customcertelement_tte'),
+                // Said while the loop is giving the failures another go, so the official
+                // can see that the pause is deliberate.
+                'retrying' => get_string('signingretrying', 'customcertelement_tte',
+                    (object) ['count' => '{count}']),
+                // A fourth number in the tally, and only when there is one to show. A
+                // request that was cut off may have been carried out, so those
+                // certificates belong in neither of the other two columns - counting them
+                // as failures is what let the summary say nothing was signed directly
+                // above a line saying a certificate may well have been.
+                'summaryuncertain' => get_string('signingsummaryuncertain', 'customcertelement_tte',
                     (object) ['count' => '{count}']),
             ],
         ];
