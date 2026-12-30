@@ -31,6 +31,11 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+// Not on the public page, and not a string the pack will ever carry: it is this
+// plugin's own. It is what an administrator is told when the bin icon is withheld from a
+// signed certificate, and English there is read by staff who work in Indonesian.
+$string['deleteissuesigned'] = 'Sertifikat ini sudah ditandatangani secara elektronik dan tidak dapat dihapus lagi. Dokumen yang sudah ditandatangani tidak bisa dibuat ulang.';
+
 $string['verified'] = 'Terverifikasi';
 $string['verify'] = 'Verifikasi';
 $string['verifycertificate'] = 'Verifikasi sertifikat';

@@ -57,6 +57,11 @@ class report_table extends \table_sql {
     protected $groupmode;
 
     /**
+     * @var int[] the issue ids on the current page that carry a signature.
+     */
+    protected $signedissueids = [];
+
+    /**
      * Sets up the table.
      *
      * @param int $customcertid
@@ -212,6 +217,13 @@ class report_table extends \table_sql {
     public function col_actions($user) {
         global $OUTPUT;
 
+        // A signed certificate has no bin icon. The document it stands for cannot be
+        // produced again, so the one-click delete next to a learner's name is withheld
+        // rather than confirmed; see \mod_customcert\certificate::signed_issueids().
+        if (in_array((int) $user->issueid, $this->signedissueids, true)) {
+            return '';
+        }
+
         $icon = new \pix_icon('i/delete', get_string('delete'));
         $link = new \moodle_url('/mod/customcert/view.php',
             [
@@ -237,6 +249,16 @@ class report_table extends \table_sql {
 
         $this->rawdata = \mod_customcert\certificate::get_issues($this->customcertid, $this->groupmode, $this->cm,
             $this->get_page_start(), $this->get_page_size(), $this->get_sql_sort());
+
+        // Read once for the whole page: col_actions() runs per row, and asking the
+        // signature table and the file table per row is what makes a report of fifty
+        // learners crawl.
+        $issueids = [];
+        foreach ($this->rawdata as $row) {
+            $issueids[] = (int) $row->issueid;
+        }
+        $this->signedissueids = \mod_customcert\certificate::signed_issueids($issueids,
+            \context_module::instance($this->cm->id));
 
         // Set initial bars.
         if ($useinitialsbar) {

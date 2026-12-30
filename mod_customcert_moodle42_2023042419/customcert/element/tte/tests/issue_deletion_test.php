@@ -174,15 +174,25 @@ final class issue_deletion_test extends advanced_testcase {
     }
 
     /**
-     * Deleting through the web service takes all three.
+     * The web service no longer deletes a signed issue at all.
+     *
+     * This test used to delete one and check nothing was left behind. A signed document
+     * cannot be made again, so the per-issue deletes now refuse one outright and the
+     * leftovers this file is about can no longer arise on this path; what the refusal
+     * itself is worth is tested in signed_issue_undeletable_test. The web service still
+     * deletes unsigned issues, and when it does it goes through the shared method, which
+     * the first test here covers.
      */
-    public function test_deleting_through_the_web_service_takes_the_document_and_the_rows(): void {
+    public function test_the_web_service_will_not_delete_a_signed_issue(): void {
         $fixture = $this->build_signed_certificate();
 
-        \mod_customcert\external::delete_issue((int) $fixture->customcert->id, $fixture->issueids[0]);
-
-        $this->assert_issue_gone($fixture, $fixture->issueids[0]);
-        $this->assert_issue_intact($fixture, $fixture->issueids[1]);
+        $this->expectException(\moodle_exception::class);
+        try {
+            \mod_customcert\external::delete_issue((int) $fixture->customcert->id, $fixture->issueids[0]);
+        } finally {
+            $this->assert_issue_intact($fixture, $fixture->issueids[0]);
+            $this->assert_issue_intact($fixture, $fixture->issueids[1]);
+        }
     }
 
     /**

@@ -146,6 +146,7 @@
                         <ion-icon name="cloud-download" slot="icon-only" aria-hidden="true"></ion-icon>
                     </ion-button>
                     <%#canmanage%>
+                    <%#candelete%>
                         <ion-button fill="clear" core-site-plugins-call-ws name="mod_customcert_delete_issue"
                                 [params]="{certificateid: <% certificate.id %>, issueid: <% issueid %>}"
                                 [preSets]="{getFromCache: 0, saveToCache: 0, typeExpected: 'boolean'}"
@@ -153,6 +154,7 @@
                                 refreshOnSuccess="true" [attr.aria-label]="'core.delete' | translate">
                             <ion-icon name="fas-trash" slot="icon-only" aria-hidden="true"></ion-icon>
                         </ion-button>
+                    <%/candelete%>
                     <%/canmanage%>
                 </div>
             </ion-item>

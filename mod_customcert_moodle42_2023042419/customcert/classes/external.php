@@ -260,6 +260,13 @@ class external extends external_api {
         self::validate_context($context);
         require_capability('mod/customcert:manage', $context);
 
+        // A signed certificate is not deletable one at a time, here either: the mobile
+        // app calls this for its own bin icon, and the rule has to hold wherever the call
+        // comes from. See \mod_customcert\certificate::signed_issueids().
+        if (certificate::issue_is_signed((int) $issue->id, $context)) {
+            throw new \moodle_exception('deleteissuesigned', 'customcert');
+        }
+
         // Delete the issue, together with the signed document and the signature rows that
         // belong to it. certificate::delete_issues() is the one place that knows what an
         // issue owns; see the TTE warning on it.

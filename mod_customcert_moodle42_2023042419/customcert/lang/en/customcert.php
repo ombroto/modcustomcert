@@ -65,6 +65,7 @@ $string['deleteelement'] = 'Delete element';
 $string['deleteelementconfirm'] = 'Are you sure you want to delete this element?';
 $string['deleteissueconfirm'] = 'Are you sure you want to delete this certificate issue?';
 $string['deleteissuedcertificates'] = 'Delete issued certificates';
+$string['deleteissuesigned'] = 'This certificate has been digitally signed and can no longer be deleted. The signed document cannot be produced again.';
 $string['deletepageconfirm'] = 'Are you sure you want to delete this certificate page?';
 $string['deletetemplateconfirm'] = 'Are you sure you want to delete this certificate template?';
 $string['deliveryoptiondownload'] = 'Send to the browser and force a file download';

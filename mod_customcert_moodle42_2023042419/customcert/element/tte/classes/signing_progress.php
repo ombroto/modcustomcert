@@ -220,4 +220,62 @@ class signing_progress {
 
         return signed_store::get($context, $issueid) !== null;
     }
+
+    /**
+     * Returns which of the given issues already bear a signature.
+     *
+     * "Bear a signature" is deliberately wider than is_complete(): one official out of
+     * three is enough. A partly signed certificate cost real signing operations at BSrE
+     * and holds a document that cannot be produced again - the service stamps a new time
+     * on every trip and will not re-sign what it has signed - so it is exactly as
+     * unrecoverable as a finished one. This is what gates the delete of a single issue.
+     *
+     * Both halves are read, for the same reason completed_document() reads both: rows are
+     * the authority, but a certificate signed before the log table existed has a kept file
+     * and no rows, and losing one of those to a bin icon is the loss this prevents.
+     *
+     * Asked in bulk because the report lists a page of issues at a time, and a per-row
+     * query behind a per-row icon is how a report with fifty learners on it becomes slow.
+     *
+     * @param \context $context the certificate activity context
+     * @param int[] $issueids the customcert_issues ids to ask about
+     * @return int[] the subset that carries at least one signature, in no particular order
+     */
+    public static function signed_issueids(\context $context, array $issueids): array {
+        global $DB;
+
+        $issueids = array_values(array_unique(array_map('intval', $issueids)));
+        if (!$issueids) {
+            return [];
+        }
+
+        [$rowsql, $rowparams] = $DB->get_in_or_equal($issueids, SQL_PARAMS_NAMED, 'issue');
+        $rowparams['status'] = signature_log::STATUS_SIGNED;
+        $signed = $DB->get_fieldset_sql(
+            "SELECT DISTINCT issueid
+               FROM {" . signature_log::TABLE . "}
+              WHERE issueid $rowsql AND status = :status",
+            $rowparams
+        );
+
+        [$filesql, $fileparams] = $DB->get_in_or_equal($issueids, SQL_PARAMS_NAMED, 'item');
+        $fileparams['contextid'] = $context->id;
+        $fileparams['component'] = signed_store::COMPONENT;
+        $fileparams['filearea'] = signed_store::FILEAREA;
+        $kept = $DB->get_fieldset_sql(
+            "SELECT DISTINCT itemid
+               FROM {files}
+              WHERE contextid = :contextid
+                AND component = :component
+                AND filearea = :filearea
+                AND filename <> '.'
+                AND itemid $filesql",
+            $fileparams
+        );
+
+        return array_values(array_unique(array_merge(
+            array_map('intval', $signed),
+            array_map('intval', $kept)
+        )));
+    }
 }

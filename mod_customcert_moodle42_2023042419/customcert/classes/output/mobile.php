@@ -101,7 +101,16 @@ class mobile {
             }
 
             $recipients = \mod_customcert\certificate::get_issues($certificate->id, $groupmode, $cm, 0, 0);
+
+            // A signed certificate shows no bin icon here either; the web service behind
+            // that icon refuses it as well. See \mod_customcert\certificate::signed_issueids().
+            $signed = \mod_customcert\certificate::signed_issueids(
+                array_map(function($recipient) {
+                    return (int) $recipient->issueid;
+                }, array_values($recipients)), $context);
+
             foreach ($recipients as $recipient) {
+                $recipient->candelete = !in_array((int) $recipient->issueid, $signed, true);
                 $recipient->displayname = fullname($recipient);
                 $recipient->fileurl = new \moodle_url('/mod/customcert/mobile/pluginfile.php', ['certificateid' => $certificate->id,
                     'userid' => $recipient->id]);

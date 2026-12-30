@@ -61,6 +61,36 @@ no guard of their own, because the only thing they call is `certificate::delete_
 which carries one. Either way the rule is the same: **no call into `element/tte/` from
 this module without a guard in front of it.**
 
+### Refusing to delete a signed issue
+
+A signed certificate cannot be deleted one issue at a time. The document it stands for
+cannot be produced again: each trip to the TTE service spends a signing operation the
+institution paid for, stamps a time that cannot be reproduced, and needs the official
+present with their passphrase, and BSrE will not re-sign what it has already signed. The
+bin icon in the report was one click beside a learner's name, and the undo for that click
+was gathering the officials again.
+
+**One signature is enough to lock an issue.** Partly signed is as unrecoverable as
+finished, so the rule is "carries any signature", not "is complete" - which is the
+opposite reading from the verification page, where only a complete chain counts.
+
+| file | what was changed |
+|---|---|
+| `element/tte/classes/signing_progress.php` | `signed_issueids()` answers, for a page of issues at once, which carry a signed row or a kept document |
+| `classes/certificate.php` | `signed_issueids()` and `issue_is_signed()` hold the rule for the module, behind the usual `class_exists()` guard |
+| `classes/report_table.php` | reads the page's answer once in `query_db()`; `col_actions()` draws no bin icon for a signed issue |
+| `view.php` | the URL that icon pointed at refuses a signed issue, so a bookmarked or hand-typed link cannot do what the missing icon would not |
+| `classes/external.php` | `delete_issue()` refuses one too; it is what the mobile app's bin icon calls |
+| `classes/output/mobile.php`, `templates/mobile_view_activity_page_*.mustache` | the app's bin icon is drawn only for issues the service would accept |
+
+**The bulk paths are deliberately untouched.** Deleting the activity, resetting the course
+and erasing a learner's data still take signed issues with them: each is a deliberate
+administrative act with its own confirmation, and an erasure request must be obeyed
+whether or not an official signed the certificate.
+
+`element/tte/tests/signed_issue_undeletable_test.php` holds this, including the other
+direction - unsigned issues still delete, and the bulk paths still clear signed ones.
+
 ### Numbering a certificate
 
 The number element (`element/number`) prints a running number on each certificate and

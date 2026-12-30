@@ -658,6 +658,59 @@ class certificate {
     }
 
     /**
+     * Returns which of the given issues have been signed and may no longer be deleted.
+     *
+     * ---------------------------------------------------------------------------------
+     * TTE RULE - a signed certificate is not deletable one at a time
+     * ---------------------------------------------------------------------------------
+     * Deleting a signed issue throws away a document nobody can make again. Every trip to
+     * the TTE service spends a signing operation the institution has paid for, stamps a
+     * time that cannot be reproduced, and needs the official to be at hand with their
+     * passphrase; BSrE will not re-sign a document it has already signed. The bin icon in
+     * the report is one click next to a learner's name, and the undo for that click is
+     * gathering the officials again.
+     *
+     * So the per-issue deletes - the report's bin icon in view.php, the mobile app's
+     * through external.php - refuse a signed issue, and the button is not drawn for it.
+     * The bulk paths are untouched on purpose: deleting the activity, resetting the course
+     * and erasing a learner's data are deliberate administrative acts with their own
+     * confirmation, and a learner asking for their data to be erased must be obeyed
+     * whether or not an official signed it.
+     *
+     * One signature is enough. A certificate two officials into a chain of three is as
+     * unrecoverable as a finished one; see signing_progress::signed_issueids().
+     *
+     * class_exists() because mod_customcert ships without this subplugin nearly
+     * everywhere. Without it nothing is ever signed and every issue stays deletable,
+     * exactly as stock.
+     * ---------------------------------------------------------------------------------
+     *
+     * @param array $issueids the customcert_issues ids to ask about
+     * @param \context|null $context the certificate activity context. Without it the kept
+     *                               documents cannot be located, so nothing is reported as
+     *                               signed; callers that can name the context should.
+     * @return int[] the subset that carries at least one signature
+     */
+    public static function signed_issueids(array $issueids, ?\context $context = null): array {
+        if (!$context || !class_exists('\customcertelement_tte\signing_progress')) {
+            return [];
+        }
+
+        return \customcertelement_tte\signing_progress::signed_issueids($context, $issueids);
+    }
+
+    /**
+     * Tells whether one issued certificate has been signed, and so cannot be deleted.
+     *
+     * @param int $issueid the customcert_issues id
+     * @param \context|null $context the certificate activity context
+     * @return bool
+     */
+    public static function issue_is_signed(int $issueid, ?\context $context = null): bool {
+        return in_array((int) $issueid, self::signed_issueids([$issueid], $context), true);
+    }
+
+    /**
      * Describes what a TTE element means for a certificate code being verified.
      *
      * ---------------------------------------------------------------------------------

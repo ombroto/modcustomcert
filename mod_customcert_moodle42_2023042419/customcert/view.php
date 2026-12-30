@@ -65,6 +65,15 @@ if ($customcert->requiredtime && !$canmanage) {
 
 // Check if we are deleting an issue.
 if ($deleteissue && $canmanage && confirm_sesskey()) {
+    // A signed certificate is not deletable one at a time. The report draws no bin icon
+    // for it, and this is the same rule on the URL the icon would have pointed at, so a
+    // hand-typed or bookmarked link cannot throw away a document nobody can make again.
+    // See \mod_customcert\certificate::signed_issueids().
+    if (\mod_customcert\certificate::issue_is_signed($deleteissue, $context)) {
+        redirect(new moodle_url('/mod/customcert/view.php', ['id' => $id]),
+            get_string('deleteissuesigned', 'customcert'), null, \core\output\notification::NOTIFY_ERROR);
+    }
+
     if (!$confirm) {
         $nourl = new moodle_url('/mod/customcert/view.php', ['id' => $id]);
         $yesurl = new moodle_url('/mod/customcert/view.php',
