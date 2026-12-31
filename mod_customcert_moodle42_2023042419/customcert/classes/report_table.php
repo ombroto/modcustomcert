@@ -62,6 +62,21 @@ class report_table extends \table_sql {
     protected $signedissueids = [];
 
     /**
+     * @var int the customcert_templates id the certificate is built from.
+     */
+    protected $templateid;
+
+    /**
+     * @var bool whether this certificate is signed, and so has a signature status to show.
+     */
+    protected $showttestatus = false;
+
+    /**
+     * @var \stdClass[] the signing status of each issue on the current page, keyed by issue id.
+     */
+    protected $ttestatuses = [];
+
+    /**
      * Sets up the table.
      *
      * @param int $customcertid
@@ -70,6 +85,8 @@ class report_table extends \table_sql {
      * @param string|null $download The file type, null if we are not downloading
      */
     public function __construct($customcertid, $cm, $groupmode, $download = null) {
+        global $DB;
+
         parent::__construct('mod_customcert_report_table');
 
         $context = \context_module::instance($cm->id);
@@ -79,6 +96,15 @@ class report_table extends \table_sql {
         if (class_exists('\customcertelement_expiry\element')) {
             $showexpiry = expiry_element::has_expiry($customcertid);
         }
+
+        // Whether this certificate is signed at all decides whether the column exists. On
+        // a certificate with no TTE element there is no such thing as a signature, and a
+        // column saying "Preview" about every row would answer a question nobody asked.
+        $customcert = $DB->get_record('customcert', ['id' => $customcertid], '*', MUST_EXIST);
+        $this->templateid = (int) $customcert->templateid;
+        $this->showttestatus = class_exists('\customcertelement_tte\signing_progress')
+            && (new template($DB->get_record('customcert_templates', ['id' => $this->templateid],
+                '*', MUST_EXIST)))->has_tte_element();
 
         $columns = [];
         $columns[] = 'fullname';
@@ -93,6 +119,10 @@ class report_table extends \table_sql {
 
         $columns[] = 'code';
 
+        if ($this->showttestatus) {
+            $columns[] = 'ttestatus';
+        }
+
         $headers = [];
         $headers[] = get_string('fullname');
         foreach ($extrafields as $extrafield) {
@@ -105,6 +135,10 @@ class report_table extends \table_sql {
         }
 
         $headers[] = get_string('code', 'customcert');
+
+        if ($this->showttestatus) {
+            $headers[] = get_string('statusheading', 'customcertelement_tte');
+        }
 
         // Check if we were passed a filename, which means we want to download it.
         if ($download) {
@@ -127,6 +161,10 @@ class report_table extends \table_sql {
         $this->sortable(true);
         $this->no_sorting('code');
         $this->no_sorting('download');
+        // Not sortable: the status is read from the signature log per page, not selected
+        // from the query this table sorts, so a column header offering to sort by it would
+        // sort by nothing.
+        $this->no_sorting('ttestatus');
         $this->is_downloadable(true);
 
         $this->customcertid = $customcertid;
@@ -209,6 +247,40 @@ class report_table extends \table_sql {
     }
 
     /**
+     * Generate the signature status column.
+     *
+     * Three states, not two. A certificate part way along its chain of officials is
+     * neither signed nor a preview: it is unmarked, perfectly real, and not valid yet, and
+     * rounding it to either word misleads whoever reads this report and decides whether
+     * the learner can be given their certificate. See
+     * \customcertelement_tte\signing_progress::statuses().
+     *
+     * @param \stdClass $user
+     * @return string
+     */
+    public function col_ttestatus($user) {
+        $status = $this->ttestatuses[(int) $user->issueid] ?? null;
+        if (!$status) {
+            return '';
+        }
+
+        if ($this->is_downloading()) {
+            return $status->label;
+        }
+
+        $classes = [
+            \customcertelement_tte\signing_progress::STATE_SIGNED => 'text-success font-weight-bold',
+            // Bold rather than coloured: Bootstrap's warning yellow on white is about
+            // 1.6:1 against the page, which is unreadable for the people most likely to be
+            // reading a status column carefully. The words carry the meaning anyway.
+            \customcertelement_tte\signing_progress::STATE_PARTIAL => 'font-weight-bold',
+            \customcertelement_tte\signing_progress::STATE_PREVIEW => 'text-muted',
+        ];
+
+        return \html_writer::span($status->label, $classes[$status->state] ?? '');
+    }
+
+    /**
      * Generate the actions column.
      *
      * @param \stdClass $user
@@ -259,6 +331,11 @@ class report_table extends \table_sql {
         }
         $this->signedissueids = \mod_customcert\certificate::signed_issueids($issueids,
             \context_module::instance($this->cm->id));
+
+        if ($this->showttestatus) {
+            $this->ttestatuses = \mod_customcert\certificate::tte_issue_statuses($issueids,
+                $this->templateid, \context_module::instance($this->cm->id));
+        }
 
         // Set initial bars.
         if ($useinitialsbar) {

@@ -30,21 +30,26 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/customcert/lib.php');
 
 /**
- * Tests that a signed certificate can no longer be deleted one issue at a time.
+ * Tests what being signed means for an issued certificate in the report.
  *
- * A signed document cannot be made again: every trip to the TTE service spends a signing
- * operation, stamps a time that cannot be reproduced, and needs the official present with
- * their passphrase. The report's bin icon was one click next to a learner's name, so the
- * icon is not drawn for a signed issue and both per-issue delete paths refuse one.
+ * Two things, which is why they are tested together. A signed certificate can no longer
+ * be deleted one issue at a time: the document cannot be made again, because every trip
+ * to the TTE service spends a signing operation, stamps a time that cannot be reproduced
+ * and needs the official present with their passphrase. And the report says which state
+ * each certificate is in - signed, part way along its chain, or not signed at all - since
+ * the three look identical in a list of names and dates while only the first is valid.
  *
  * What the tests watch for in the other direction is over-reach: an unsigned issue must
- * still be deletable, and the bulk paths - deleting the activity, resetting the course,
- * erasing a learner's data - must still take signed issues with them.
+ * still be deletable, the bulk paths - deleting the activity, resetting the course,
+ * erasing a learner's data - must still take signed issues with them, and a part-signed
+ * certificate must be called neither signed nor a preview.
  *
  * @package    customcertelement_tte
  * @covers     \mod_customcert\certificate::signed_issueids
  * @covers     \mod_customcert\certificate::issue_is_signed
+ * @covers     \mod_customcert\certificate::tte_issue_statuses
  * @covers     \customcertelement_tte\signing_progress::signed_issueids
+ * @covers     \customcertelement_tte\signing_progress::statuses
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class signed_issue_undeletable_test extends advanced_testcase {
@@ -242,6 +247,104 @@ final class signed_issue_undeletable_test extends advanced_testcase {
             'the report offered to delete a signed certificate');
         $this->assertStringContainsString('deleteissue=' . $fixture->issueids[1], $rows[$fixture->issueids[1]],
             'the report stopped offering to delete an unsigned certificate');
+    }
+
+    /**
+     * The report says which certificates are signed, which are part way, and which are not.
+     *
+     * The three look identical in a list of names and dates, and only the first is a valid
+     * document, so this is what the person handing certificates out reads.
+     */
+    public function test_the_report_tells_the_three_states_apart(): void {
+        global $DB;
+
+        $fixture = $this->build_certificate(3);
+
+        // A second official, so there is a chain of two and a middle state to be in.
+        $second = $DB->insert_record('customcert_elements', (object) [
+            'pageid' => $fixture->element->get_pageid(),
+            'name' => 'TTE 2',
+            'element' => 'tte',
+            'data' => json_encode(['nik' => '3175000000000002', 'tampilan' => 'visible', 'height' => 30]),
+            'width' => 30,
+            'refpoint' => 0,
+            'posx' => 0,
+            'posy' => 0,
+            'alignment' => 'L',
+            'sequence' => 2,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+        $secondelement = new element($DB->get_record('customcert_elements', ['id' => $second], '*', MUST_EXIST));
+
+        // Fully signed, half signed, and untouched.
+        $this->sign($fixture, $fixture->issueids[0]);
+        signature_log::record_signed($fixture->issueids[0], $secondelement, 2, 'DOC-2',
+            (int) $fixture->learnerids[0]);
+        $this->sign($fixture, $fixture->issueids[1]);
+
+        $statuses = \mod_customcert\certificate::tte_issue_statuses($fixture->issueids,
+            $fixture->templateid, $fixture->context);
+
+        $this->assertSame(signing_progress::STATE_SIGNED, $statuses[$fixture->issueids[0]]->state);
+        $this->assertSame(signing_progress::STATE_PARTIAL, $statuses[$fixture->issueids[1]]->state);
+        $this->assertSame(signing_progress::STATE_PREVIEW, $statuses[$fixture->issueids[2]]->state);
+
+        // The middle state says how far along it is rather than just that it is not done.
+        $this->assertSame(1, $statuses[$fixture->issueids[1]]->signed);
+        $this->assertSame(2, $statuses[$fixture->issueids[1]]->total);
+        $this->assertStringContainsString('1', $statuses[$fixture->issueids[1]]->label);
+
+        // And the column shows those three words in the report itself.
+        $cm = get_coursemodule_from_id('customcert', $fixture->cmid, 0, false, MUST_EXIST);
+        $table = new \mod_customcert\report_table((int) $fixture->customcert->id, $cm, false);
+        $table->define_baseurl(new \moodle_url('/mod/customcert/view.php', ['id' => $fixture->cmid]));
+        $table->setup();
+        $table->query_db(10, false);
+
+        $cells = [];
+        foreach ($table->rawdata as $row) {
+            $cells[(int) $row->issueid] = $table->col_ttestatus($row);
+        }
+
+        $this->assertStringContainsString(get_string('statussigned', 'customcertelement_tte'),
+            $cells[$fixture->issueids[0]]);
+        $this->assertStringContainsString(get_string('statuspreview', 'customcertelement_tte'),
+            $cells[$fixture->issueids[2]]);
+        $this->assertStringNotContainsString(get_string('statuspreview', 'customcertelement_tte'),
+            $cells[$fixture->issueids[1]], 'a part-signed certificate was called a preview');
+    }
+
+    /**
+     * A certificate with no TTE element has no signature column at all.
+     */
+    public function test_a_certificate_that_is_not_signed_at_all_shows_no_column(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $course = $this->getDataGenerator()->create_course();
+        $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
+        $cm = get_coursemodule_from_id('customcert', $customcert->cmid, 0, false, MUST_EXIST);
+
+        $table = new \mod_customcert\report_table((int) $customcert->id, $cm, false);
+
+        $this->assertNotContains('ttestatus', array_keys($table->columns),
+            'a certificate with no TTE element was given a signature column');
+    }
+
+    /**
+     * A certificate signed before the log table existed reads as signed, not as a preview.
+     */
+    public function test_a_legacy_document_reads_as_signed_in_the_report(): void {
+        $fixture = $this->build_certificate();
+
+        signed_store::store($fixture->context, $fixture->issueids[0], 'certificate.pdf', 'legacy-signed');
+
+        $statuses = \mod_customcert\certificate::tte_issue_statuses($fixture->issueids,
+            $fixture->templateid, $fixture->context);
+
+        $this->assertSame(signing_progress::STATE_SIGNED, $statuses[$fixture->issueids[0]]->state);
+        $this->assertSame(signing_progress::STATE_PREVIEW, $statuses[$fixture->issueids[1]]->state);
     }
 
     /**

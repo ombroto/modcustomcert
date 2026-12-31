@@ -38,6 +38,15 @@ namespace customcertelement_tte;
  */
 class signing_progress {
 
+    /** @var string every official the template names has signed; this is a valid certificate. */
+    const STATE_SIGNED = 'signed';
+
+    /** @var string some officials have signed and some have not; the document is not valid yet. */
+    const STATE_PARTIAL = 'partial';
+
+    /** @var string nobody has signed; what the learner can download is stamped PREVIEW. */
+    const STATE_PREVIEW = 'preview';
+
     /**
      * Returns the template's TTE element ids in the order they sign.
      *
@@ -277,5 +286,98 @@ class signing_progress {
             array_map('intval', $signed),
             array_map('intval', $kept)
         )));
+    }
+
+    /**
+     * Says how far along its chain each of the given issues has got.
+     *
+     * This is the three-state answer the verification page gives, told for a list rather
+     * than for one code: signed, partly signed, or not signed at all. The middle state is
+     * the one that must not be rounded off - a certificate two officials into a chain of
+     * three is unmarked and not valid, and calling it either "signed" or "preview" is a
+     * lie to whoever reads the report and decides whether the learner can be given it.
+     *
+     * The chain is read as the template stands now, like everything else here: an official
+     * added after others have signed reopens the chain, and a count frozen at issue time
+     * would hide that.
+     *
+     * @param \context $context the certificate activity context
+     * @param int $templateid the customcert_templates id
+     * @param int[] $issueids the customcert_issues ids to ask about
+     * @return \stdClass[] keyed by issue id: state (one of the STATE_ constants), signed
+     *                     and total (ints, the chain's progress) and label (the sentence
+     *                     to show). Every id asked about is answered.
+     */
+    public static function statuses(\context $context, int $templateid, array $issueids): array {
+        global $DB;
+
+        $issueids = array_values(array_unique(array_map('intval', $issueids)));
+        if (!$issueids) {
+            return [];
+        }
+
+        $chain = self::signer_elementids($templateid);
+        $total = count($chain);
+
+        [$insql, $params] = $DB->get_in_or_equal($issueids, SQL_PARAMS_NAMED, 'issue');
+        $params['status'] = signature_log::STATUS_SIGNED;
+        // A recordset, not get_records_sql(): that keys the array by the first column, so
+        // every row of an issue but one would be thrown away and a certificate signed by
+        // three officials would read as signed by one.
+        $rows = $DB->get_recordset_sql(
+            "SELECT DISTINCT issueid, elementid
+               FROM {" . signature_log::TABLE . "}
+              WHERE issueid $insql AND status = :status",
+            $params
+        );
+
+        // Counted against the chain, so a signature by an official since removed from the
+        // template cannot make a certificate look further along than it is.
+        $counts = array_fill_keys($issueids, 0);
+        foreach ($rows as $row) {
+            if (in_array((int) $row->elementid, $chain, true)) {
+                $counts[(int) $row->issueid]++;
+            }
+        }
+        $rows->close();
+
+        $statuses = [];
+        foreach ($issueids as $issueid) {
+            $signed = $counts[$issueid];
+
+            // A certificate signed before the log table existed has a kept document and no
+            // rows at all; is_legacy_complete() is the one place that rule lives. Asked only
+            // of issues with nothing signed against the chain, which is where it can apply.
+            if (!$signed && self::is_legacy_complete($context, $issueid)) {
+                $statuses[$issueid] = (object) [
+                    'state' => self::STATE_SIGNED,
+                    'signed' => $total,
+                    'total' => $total,
+                    'label' => get_string('statussigned', 'customcertelement_tte'),
+                ];
+                continue;
+            }
+
+            if ($total && $signed === $total) {
+                $state = self::STATE_SIGNED;
+                $label = get_string('statussigned', 'customcertelement_tte');
+            } else if ($signed) {
+                $state = self::STATE_PARTIAL;
+                $label = get_string('statuspartial', 'customcertelement_tte',
+                    (object) ['signed' => $signed, 'total' => $total]);
+            } else {
+                $state = self::STATE_PREVIEW;
+                $label = get_string('statuspreview', 'customcertelement_tte');
+            }
+
+            $statuses[$issueid] = (object) [
+                'state' => $state,
+                'signed' => $signed,
+                'total' => $total,
+                'label' => $label,
+            ];
+        }
+
+        return $statuses;
     }
 }

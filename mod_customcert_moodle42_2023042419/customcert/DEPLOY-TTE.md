@@ -91,6 +91,27 @@ whether or not an official signed the certificate.
 `element/tte/tests/signed_issue_undeletable_test.php` holds this, including the other
 direction - unsigned issues still delete, and the bulk paths still clear signed ones.
 
+### Saying which certificates are signed
+
+A signed certificate, one part way along its chain and one nobody has signed look
+identical in a list of names and dates, while only the first is a valid document and the
+last downloads stamped PREVIEW. The report therefore carries a **Signature** column, and
+it is the same three-state answer the public verification page gives - signed, signed by
+*n* of *m*, or preview - so the report and that page cannot drift apart. The middle state
+is the one that must not be rounded off: a certificate two officials into a chain of three
+is unmarked, perfectly real, and not valid.
+
+| file | what was changed |
+|---|---|
+| `element/tte/classes/signing_progress.php` | `statuses()` answers for a page of issues at once, against the chain as the template stands now |
+| `classes/certificate.php` | `tte_issue_statuses()` forwards to it behind the usual `class_exists()` guard |
+| `classes/report_table.php` | adds the column, but only when the template actually has a TTE element; reads the statuses once per page in `query_db()` |
+| `element/tte/lang/{en,id}/customcertelement_tte.php` | `statusheading`, `statussigned`, `statuspartial`, `statuspreview` |
+
+The column is in the CSV and Excel downloads too, as plain words. It is not sortable: the
+status is read from the signature log per page rather than selected by the query this
+table sorts, so a sortable header would sort by nothing.
+
 ### Numbering a certificate
 
 The number element (`element/number`) prints a running number on each certificate and

@@ -711,6 +711,33 @@ class certificate {
     }
 
     /**
+     * Says how far along their signing chain the given issues have got.
+     *
+     * The report lists issues that may be signed, partly signed or not signed at all, and
+     * the three look identical in a list of names and dates - while only the first is a
+     * valid document and the last downloads stamped PREVIEW. This is what lets the report
+     * say which is which, and it is the same three-state answer the public verification
+     * page gives, so the two cannot drift apart.
+     *
+     * class_exists() as everywhere else here: on a site without the subplugin, or on a
+     * certificate with no TTE element, there is no such thing as a signature and the
+     * report shows no column at all.
+     *
+     * @param array $issueids the customcert_issues ids to ask about
+     * @param int $templateid the customcert_templates id the certificate is built from
+     * @param \context|null $context the certificate activity context
+     * @return \stdClass[] keyed by issue id, as signing_progress::statuses() returns them;
+     *                     empty when there is nothing for TTE to say
+     */
+    public static function tte_issue_statuses(array $issueids, int $templateid, ?\context $context = null): array {
+        if (!$context || !class_exists('\customcertelement_tte\signing_progress')) {
+            return [];
+        }
+
+        return \customcertelement_tte\signing_progress::statuses($context, $templateid, $issueids);
+    }
+
+    /**
      * Describes what a TTE element means for a certificate code being verified.
      *
      * ---------------------------------------------------------------------------------
