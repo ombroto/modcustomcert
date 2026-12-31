@@ -222,6 +222,55 @@ told the file was genuine.
 The `class_exists()` near the top of `classes/external.php` is **not** that guard: it is
 about `core_external\external_api` on Moodle 4.1 and has nothing to do with TTE.
 
+## A certificate that was finished before any of this was recorded
+
+The oldest signed certificates on this site have a kept document and **not one signature
+row**: the code that signed them stored a document only when the whole chain had
+succeeded, so nothing was written per official. Completeness was therefore inferred, every
+time it was asked, from the shape itself - a document and no rows means finished.
+
+That inference broke on contact with a single failed attempt. One official pressing sign
+against such a certificate wrote a `failed` row, the rows were no longer absent, and the
+inference flipped to PREVIEW **for ever**: the learner's valid certificate went back to
+being watermarked, re-entered an official's queue, and the next signature overwrote the
+document that was already in their hands. Nothing could put it right from the interface.
+
+So the inference is made **once**, by the upgrade, and written down.
+
+| File | What it does |
+|---|---|
+| `element/tte/db/install.xml` | adds `customcert_tte_issue`: one row per issue, `completed`, `legacy`, `completedtime` |
+| `element/tte/db/upgrade.php` | creates the table, then back-fills a `legacy` row for every issue that has a document in `customcertelement_tte/signedcertificate` and no signature row. Safe to run again: it inserts nothing it has already inserted, and it skips issues that no longer exist |
+| `element/tte/classes/issue_state.php` | the only reader and writer. `mark_complete()` writes once and never moves `completedtime` - the first time a chain closed is the time that belongs on the certificate |
+| `element/tte/classes/signing_progress.php` | `is_legacy_complete()` and `statuses()` read the marker instead of the file area |
+| `element/tte/classes/signing_queue.php` | `waiting()`, `may_sign()` and `unbound_backlog()` all exclude a marked issue, so a finished certificate cannot re-enter a queue |
+| `classes/certificate.php` | `delete_issues()` deletes the marker with the issue. Issue ids are reused when a site is restored, and a surviving row would tell a brand new certificate it was already signed |
+| `element/tte/classes/privacy/provider.php` | declares the table. It holds no name, account or NIK, and every erasure path goes through `delete_issues()` |
+
+**The file area is no longer read to decide completeness, and that is the point.** A
+half-signed document that was kept also has a file; reading the file area would mail it to
+the learner as the real thing.
+
+### What the upgrade deliberately does not decide
+
+Two shapes are left for a person:
+
+- a document whose **only** signature rows are failures. Something did go to the service,
+  so "a document and no rows" does not describe it, and whether the service signed it is
+  not knowable from here.
+- a document that appears **after** the upgrade with no rows and no marker.
+
+`php element/tte/cli/signing_state.php` lists both, plus signatures awaiting their
+document and signatures whose document is missing. **It only reads.** It has no option
+that changes anything, because every state it lists is one where guessing either throws
+away a document the institution paid for or signs one that is already in a learner's
+hands. `element/tte/cli/orphan_signatures.php` remains the script for leftovers whose
+issue is gone.
+
+On this site at the time of writing: 3 issues had a document and no rows (2 of them still
+on a TTE template, behind an element bound to nobody), and 0 had a document with only
+failed rows.
+
 ## What happens if you upgrade over them
 
 **Installing a stock or newer `mod_customcert` overwrites all of them and silently

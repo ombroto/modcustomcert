@@ -212,22 +212,23 @@ class signing_progress {
      * Tells whether a certificate was fully signed before signatures were logged.
      *
      * The participant-driven code this replaced kept a signed file only when every
-     * signature had succeeded, so a kept file with no log rows is fully signed by
-     * construction - its rows simply predate the table. Once the issue has any row
-     * the rows are the authority and this is false.
+     * signature had succeeded, so a kept file with no log rows was fully signed by
+     * construction - its rows simply predate the table. That inference used to be made
+     * here, on every call, and it was fragile in a way that cost learners their
+     * certificates: one failed attempt against such an issue meant the rows were no
+     * longer absent, the inference collapsed, and a valid certificate went back to being
+     * a PREVIEW with no way to put it right.
      *
-     * @param \context $context the certificate activity context
+     * So it is made once, by the upgrade step that created customcert_tte_issue, and read
+     * from there afterwards. The context is no longer needed and is kept only so that
+     * every caller of this does not have to change; it is deliberately unused.
+     *
+     * @param \context $context the certificate activity context, no longer read
      * @param int $issueid the customcert_issues id
      * @return bool
      */
     public static function is_legacy_complete(\context $context, int $issueid): bool {
-        global $DB;
-
-        if ($DB->record_exists(signature_log::TABLE, ['issueid' => $issueid])) {
-            return false;
-        }
-
-        return signed_store::get($context, $issueid) !== null;
+        return issue_state::is_legacy_complete($issueid);
     }
 
     /**
@@ -351,10 +352,11 @@ class signing_progress {
         foreach ($issueids as $issueid) {
             $signed = $counts[$issueid];
 
-            // A certificate signed before the log table existed has a kept document and no
-            // rows at all; is_legacy_complete() is the one place that rule lives. Asked only
-            // of issues with nothing signed against the chain, which is where it can apply.
-            if (!$signed && self::is_legacy_complete($context, $issueid)) {
+            // A certificate whose chain has closed is finished whatever the chain looks
+            // like now, and a certificate signed before the log table existed has no rows
+            // at all. issue_state is the one place either fact lives; the file area is
+            // not asked, because a half-signed document that was kept has a file too.
+            if (issue_state::is_complete($issueid)) {
                 $statuses[$issueid] = (object) [
                     'state' => self::STATE_SIGNED,
                     'signed' => $total,

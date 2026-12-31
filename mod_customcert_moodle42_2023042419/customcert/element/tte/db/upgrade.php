@@ -226,5 +226,77 @@ function xmldb_customcertelement_tte_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026122800, 'customcertelement', 'tte');
     }
 
+    if ($oldversion < 2026123104) {
+
+        // One row per issued certificate whose signing chain has closed. Everything else
+        // about signing is read back from the signature rows against the template as it
+        // stands now; this is the one fact that cannot be, because a template can be
+        // edited after a certificate has been delivered and because the oldest
+        // certificates on this site have no rows at all.
+        $table = new xmldb_table('customcert_tte_issue');
+
+        if (!$dbman->table_exists($table)) {
+            $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+            $table->add_field('issueid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('completed', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('legacy', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('completedtime', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+            $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+            $table->add_index('issueid', XMLDB_INDEX_UNIQUE, ['issueid']);
+
+            $dbman->create_table($table);
+        }
+
+        // The certificates that were signed before any of this was recorded. They are
+        // recognised the way the code used to recognise them every time it was asked: a
+        // kept document and not one signature row. That inference is fragile - a single
+        // failed attempt against such a certificate destroys it, because the rows are
+        // then no longer absent, and the learner's valid certificate silently becomes a
+        // PREVIEW - so it is made once, here, and written down.
+        //
+        // Only issues that still exist. A document whose issue has been deleted is an
+        // orphan; element/tte/cli/orphan_signatures.php is what deals with those, and a
+        // row pointing at a missing issue would be read by whatever issue is given that
+        // id next on a restored site.
+        //
+        // Safe to run again: it inserts nothing it has already inserted.
+        $sql = "SELECT ci.id AS issueid, MIN(f.timecreated) AS signedtime
+                  FROM {customcert_issues} ci
+                  JOIN {files} f
+                    ON f.itemid = ci.id
+                   AND f.component = :component
+                   AND f.filearea = :filearea
+                   AND f.filename <> '.'
+                 WHERE NOT EXISTS (SELECT 1
+                                     FROM {customcert_tte_signature} sig
+                                    WHERE sig.issueid = ci.id)
+                   AND NOT EXISTS (SELECT 1
+                                     FROM {customcert_tte_issue} st
+                                    WHERE st.issueid = ci.id)
+              GROUP BY ci.id";
+
+        $legacy = $DB->get_recordset_sql($sql, [
+            'component' => 'customcertelement_tte',
+            'filearea' => 'signedcertificate',
+        ]);
+
+        $now = time();
+        foreach ($legacy as $record) {
+            $DB->insert_record('customcert_tte_issue', (object) [
+                'issueid' => (int) $record->issueid,
+                'completed' => 1,
+                'legacy' => 1,
+                'completedtime' => (int) $record->signedtime,
+                'timecreated' => $now,
+                'timemodified' => $now,
+            ]);
+        }
+        $legacy->close();
+
+        upgrade_plugin_savepoint(true, 2026123104, 'customcertelement', 'tte');
+    }
+
     return true;
 }

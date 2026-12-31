@@ -30,6 +30,7 @@ use core_privacy\local\request\contextlist;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use customcertelement_tte\issue_state;
 use customcertelement_tte\signature_log;
 use customcertelement_tte\signed_store;
 use customcertelement_tte\signer_store;
@@ -126,6 +127,17 @@ class provider implements
             'userid' => 'privacy:metadata:signature:userid',
             'timecreated' => 'privacy:metadata:signature:timecreated',
         ], 'privacy:metadata:signature');
+
+        // One row per issued certificate whose signing chain has closed. It is about a
+        // certificate rather than about a person - no name, no account, no NIK - and it
+        // is declared because it is keyed to a learner's issue and because an erasure
+        // request removes it with everything else the issue owns.
+        $collection->add_database_table(issue_state::TABLE, [
+            'issueid' => 'privacy:metadata:issuestate:issueid',
+            'completed' => 'privacy:metadata:issuestate:completed',
+            'legacy' => 'privacy:metadata:issuestate:legacy',
+            'completedtime' => 'privacy:metadata:issuestate:completedtime',
+        ], 'privacy:metadata:issuestate');
 
         // The certificate as it has been signed so far, kept per issued certificate
         // under this plugin's own component. Partial or complete, it is a document

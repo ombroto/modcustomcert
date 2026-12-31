@@ -230,9 +230,15 @@ final class signing_progress_test extends advanced_testcase {
     }
 
     /**
-     * A document stored before the signature table existed is fully signed by construction.
+     * A certificate finished before the signature table existed is read from its marker.
+     *
+     * It used to be read from the file area instead - a kept document and not one
+     * signature row - and a single attempt against such a certificate destroyed that
+     * inference for ever, because the rows were then no longer absent. The upgrade makes
+     * the inference once and writes it down; see issue_state, and legacy_completion_test
+     * for the upgrade that writes it.
      */
-    public function test_a_stored_document_from_before_the_signature_table_is_honoured(): void {
+    public function test_a_certificate_from_before_the_signature_table_is_honoured(): void {
         $this->resetAfterTest();
         $t = $this->build_two_signer_template();
 
@@ -240,12 +246,19 @@ final class signing_progress_test extends advanced_testcase {
         $cm = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
         $context = \context_module::instance($cm->cmid);
 
+        // A kept document on its own decides nothing now. Whether it is a finished
+        // certificate or an abandoned half-signed one is not readable from here, and
+        // guessing it wrong either way costs somebody their certificate.
         signed_store::store($context, self::ISSUEID, 'certificate.pdf', '%PDF-1.4 signed');
+        $this->assertFalse(signing_progress::is_legacy_complete($context, self::ISSUEID));
 
+        issue_state::mark_complete(self::ISSUEID, true);
         $this->assertTrue(signing_progress::is_legacy_complete($context, self::ISSUEID));
 
+        // And an attempt afterwards leaves it alone. This is the line the old inference
+        // could not hold: the learner's valid certificate became a PREVIEW again.
         signature_log::record_signed(self::ISSUEID, $this->load_signer($t->first), 1, null);
 
-        $this->assertFalse(signing_progress::is_legacy_complete($context, self::ISSUEID));
+        $this->assertTrue(signing_progress::is_legacy_complete($context, self::ISSUEID));
     }
 }

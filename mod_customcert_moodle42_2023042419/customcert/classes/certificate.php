@@ -643,6 +643,13 @@ class certificate {
                 }
                 \customcertelement_tte\signature_log::delete_for_issue($issueid);
             }
+
+            // The record that the chain closed goes too. Issue ids are reused when a site
+            // is restored, and a row that outlived its issue would tell a brand new
+            // certificate that it was already signed - so it would never be offered to an
+            // official, and the learner would wait for a signature nobody was ever asked
+            // for.
+            \customcertelement_tte\issue_state::delete_for_issues($issueids);
         }
 
         // The number element's rows are the one thing here that is deliberately not

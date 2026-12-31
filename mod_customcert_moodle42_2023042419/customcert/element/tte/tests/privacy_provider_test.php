@@ -179,7 +179,7 @@ class privacy_provider_test extends advanced_testcase {
 
         $this->resetAfterTest();
 
-        $expected = [signer_store::TABLE, signature_log::TABLE];
+        $expected = [signer_store::TABLE, signature_log::TABLE, issue_state::TABLE];
         $seen = [];
 
         // Only the database tables: a user_preference item answers null to

@@ -339,6 +339,7 @@ final class signed_issue_undeletable_test extends advanced_testcase {
         $fixture = $this->build_certificate();
 
         signed_store::store($fixture->context, $fixture->issueids[0], 'certificate.pdf', 'legacy-signed');
+        issue_state::mark_complete($fixture->issueids[0], true);
 
         $statuses = \mod_customcert\certificate::tte_issue_statuses($fixture->issueids,
             $fixture->templateid, $fixture->context);

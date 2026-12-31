@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/customcert/element/tte/db" VERSION="20261215" COMMENT="XMLDB file for the TTE customcert element">
+<XMLDB PATH="mod/customcert/element/tte/db" VERSION="20261231" COMMENT="XMLDB file for the TTE customcert element">
   <TABLES>
     <TABLE NAME="customcert_tte_signer" COMMENT="Tracks each TTE element's signing official, their verification state and their signing link">
       <FIELDS>
@@ -47,6 +47,23 @@
       <INDEXES>
         <INDEX NAME="issueid-signorder" UNIQUE="false" FIELDS="issueid, signorder"/>
         <INDEX NAME="elementid" UNIQUE="false" FIELDS="elementid"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="customcert_tte_issue" COMMENT="One row per issued certificate whose signing chain has closed">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="issueid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The customcert_issues row this is about"/>
+        <FIELD NAME="completed" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Every official the template named at the time has signed; the certificate is finished whatever the template is changed to afterwards"/>
+        <FIELD NAME="legacy" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The chain closed before signatures were logged, so the document is the only evidence of it"/>
+        <FIELD NAME="completedtime" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="When the last official signed, as far as it can be known"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="issueid" UNIQUE="true" FIELDS="issueid"/>
       </INDEXES>
     </TABLE>
   </TABLES>

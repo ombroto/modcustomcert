@@ -33,6 +33,11 @@ namespace customcertelement_tte;
  * signature, so only rows with the signed status ever take a certificate out of a
  * queue or let the next official in.
  *
+ * A certificate whose chain has closed never comes back, however the template is edited
+ * afterwards: customcert_tte_issue remembers that it finished, and signing_queue leaves
+ * it out of every queue and every backlog. The certificates signed before that table
+ * existed are in it too, which is what stops them being offered up for signing again.
+ *
  * Only a recipient's certificate is worth signing. The Recipients report leaves out
  * everyone who can manage the activity, and every site administrator, because their
  * issue rows come from opening the certificate to look at it rather than from earning
@@ -103,7 +108,10 @@ class signing_queue {
                 AND NOT EXISTS (SELECT 1
                                   FROM {" . signature_log::TABLE . "} sig
                                  WHERE sig.issueid = ci.id AND sig.elementid = ce.id
-                                       AND sig.status = :signedstatus)",
+                                       AND sig.status = :signedstatus)
+                AND NOT EXISTS (SELECT 1
+                                  FROM {" . issue_state::TABLE . "} st
+                                 WHERE st.issueid = ci.id AND st.completed = 1)",
             ['element' => 'tte', 'signedstatus' => signature_log::STATUS_SIGNED]
         );
 
@@ -234,6 +242,14 @@ class signing_queue {
             return false;
         }
 
+        // A certificate whose chain has already closed is finished, whatever the template
+        // has been changed to since. Without this an element added to a template after
+        // the fact could sign a document that was issued, delivered and relied upon weeks
+        // ago - and the first thing that signature would do is overwrite it.
+        if (issue_state::is_complete($issueid)) {
+            return false;
+        }
+
         return !signing_progress::is_signed($issueid, $elementid)
             && signing_progress::predecessors_signed((int) $issue->templateid, $issueid, $elementid);
     }
@@ -289,6 +305,9 @@ class signing_queue {
                                   FROM {" . signature_log::TABLE . "} sig
                                  WHERE sig.issueid = ci.id AND sig.elementid = ce.id
                                        AND sig.status = :signedstatus)
+                AND NOT EXISTS (SELECT 1
+                                  FROM {" . issue_state::TABLE . "} st
+                                 WHERE st.issueid = ci.id AND st.completed = 1)
            ORDER BY co.fullname ASC, c.name ASC, ci.id ASC, ce.id ASC",
             $params
         );

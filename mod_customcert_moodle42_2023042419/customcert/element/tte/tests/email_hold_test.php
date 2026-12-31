@@ -317,20 +317,39 @@ final class email_hold_test extends advanced_testcase {
     /**
      * A certificate signed before the signature table existed has no rows, and is mailed.
      *
-     * The code this replaced stored a document only when the whole chain had succeeded, so
-     * a stored file with no rows is fully signed by construction. Without this half of the
-     * rule every certificate from before the upgrade would be held for a signature that
-     * can never arrive.
+     * The code this replaced stored a document only when the whole chain had succeeded,
+     * so such a certificate is finished and its marker says so - written once by the
+     * upgrade, from the file area, and never read from the file area again. Without this
+     * half of the rule every certificate from before the upgrade would be held for a
+     * signature that can never arrive.
      */
     public function test_the_email_task_sends_a_certificate_signed_before_the_table_existed(): void {
         $fixture = $this->build_certificate(2, 1);
 
         signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'LEGACYBYTES');
+        issue_state::mark_complete($fixture->issueid, true);
 
         $messages = $this->run_email_task($fixture);
 
         $this->assertGreaterThan(0, $messages);
         $this->assertSame(1, $this->emailed($fixture->issueid));
+    }
+
+    /**
+     * A document nobody has decided about yet is still held back.
+     *
+     * The counterpart of the test above, and the reason the marker is a marker rather
+     * than a reading of the file area: a half-signed document that was kept after one
+     * official of two signed also has a file, and mailing it would send a certificate
+     * carrying "BELUM DITANDATANGANI SECARA ELEKTRONIK" to the learner as the real thing.
+     */
+    public function test_the_email_task_holds_a_document_with_no_marker(): void {
+        $fixture = $this->build_certificate(2, 1);
+
+        signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'HALFBYTES');
+
+        $this->assertSame(0, $this->run_email_task($fixture));
+        $this->assertSame(0, $this->emailed($fixture->issueid));
     }
 
     /**

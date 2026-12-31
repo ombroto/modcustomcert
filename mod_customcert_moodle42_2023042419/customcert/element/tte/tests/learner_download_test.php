@@ -263,6 +263,7 @@ final class learner_download_test extends advanced_testcase {
         $fixture = $this->build_issued_certificate();
 
         signed_store::store($fixture->context, $fixture->issueid, 'cert.pdf', 'LEGACYBYTES');
+        issue_state::mark_complete($fixture->issueid, true);
 
         $this->assertSame('LEGACYBYTES', $fixture->template->generate_pdf(false, $fixture->userid, true));
     }
