@@ -124,6 +124,7 @@ $string['pluginname'] = 'TTE (tanda tangan elektronik)';
 $string['previewcertificatealt'] = 'Pratinjau sertifikat';
 $string['previewratelimited'] = 'Pratinjau ini terlalu sering dibuka dalam satu jam terakhir. Mohon tunggu sebentar lalu coba lagi.';
 $string['previewplaceholder'] = 'TTE';
+$string['reason_awaitingdownload'] = 'Layanan sudah menandatangani sertifikat ini dan dokumen bertanda tangannya belum sampai ke situs ini. Tidak ada tanda tangan ganda dan tidak ada lagi yang perlu Anda lakukan: percobaan berikutnya hanya meminta dokumennya, bukan tanda tangan baru. Bila besok masih ada di sini, beri tahu administrator situs.';
 $string['reason_alreadysigned'] = 'Tanda tangan Anda sudah ada pada sertifikat ini. Tidak ada lagi yang perlu Anda lakukan untuknya.';
 $string['reason_issuenotsignable'] = 'Sertifikat ini tidak dapat lagi ditandatangani dengan tanda tangan ini. Mintalah penyusun sertifikat memeriksa templat-nya.';
 $string['reason_nopartialdocument'] = 'Dokumen yang ditandatangani pejabat sebelumnya tidak ditemukan, sehingga tidak ada berkas yang bisa dibubuhi tanda tangan Anda. Mintalah administrator situs mencarinya sebelum Anda mencoba lagi.';

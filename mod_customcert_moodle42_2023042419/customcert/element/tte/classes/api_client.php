@@ -343,6 +343,29 @@ class api_client {
     }
 
     /**
+     * Fetches a document the service is holding, named by its id alone.
+     *
+     * The way back from a signature that was applied and never arrived. The operation has
+     * already been spent and the service is holding the result, so this asks for that
+     * result and nothing else - no document is sent, no passphrase is involved, and no
+     * new signature can come of it.
+     *
+     * @param string $documentid the id the signing response reported
+     * @return string the signed PDF bytes
+     * @throws transport_exception if the service could not be reached
+     * @throws \moodle_exception if the download was refused or is not a signed document
+     */
+    public static function fetch_signed_pdf(string $documentid): string {
+        global $CFG;
+
+        require_once($CFG->libdir . '/filelib.php');
+
+        list($apiurl, $username, $password) = self::get_credentials();
+
+        return static::download_signed_pdf($apiurl, $username, $password, $documentid);
+    }
+
+    /**
      * Fetches a signed PDF the service kept back behind a document id.
      *
      * @param string $apiurl the service base url

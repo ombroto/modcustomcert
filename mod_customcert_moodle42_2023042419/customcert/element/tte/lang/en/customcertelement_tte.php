@@ -120,6 +120,7 @@ $string['pluginname'] = 'TTE (electronic signature)';
 $string['previewcertificatealt'] = 'Certificate preview';
 $string['previewratelimited'] = 'This preview has been opened too many times in the last hour. Please wait a little and try again.';
 $string['previewplaceholder'] = 'TTE';
+$string['reason_awaitingdownload'] = 'The service has signed this certificate and the signed document has not reached this site yet. It has not been signed twice and nothing more is needed from you: trying again asks the service for the document, never for another signature. If it is still here tomorrow, tell the site administrator.';
 $string['reason_alreadysigned'] = 'Your signature is already on this certificate. There is nothing left for you to do with it.';
 $string['reason_issuenotsignable'] = 'This certificate can no longer be signed with this signature. Ask the person who set up the certificate to check its template.';
 $string['reason_nopartialdocument'] = 'The document the previous official signed cannot be found, so there is nothing to add your signature to. Ask the site administrator to look for it before you try again.';

@@ -60,6 +60,11 @@ class capturing_signing_session extends signing_session {
         self::$calls = [];
         self::$throw = null;
         self::$answer = null;
+        self::$downloads = [];
+        self::$downloadthrow = null;
+        self::$downloadanswer = null;
+        self::$documentid = null;
+        self::$heldbase = '';
     }
 
     /**
@@ -81,14 +86,68 @@ class capturing_signing_session extends signing_session {
             ?string &$documentid = null): string {
         self::$calls[] = ['content' => $content, 'filename' => $filename, 'signerinfo' => $signerinfo];
 
+        // Reported before anything can go wrong, because that is the order the real client
+        // works in: the id comes out of the signing response, and the download that may
+        // fail happens after it. A test that sets an id and then throws is staging exactly
+        // the case this matters for - the signature was applied, the document was not
+        // delivered. A test that throws without setting one is staging a request that
+        // never got that far, and must still be recorded as a plain failure.
+        if (self::$documentid !== null) {
+            $documentid = self::$documentid;
+
+            // What the service is holding, so a later download hands back the document
+            // that signature was applied to.
+            self::$heldbase = $content;
+        }
+
         if (self::$throw) {
             throw self::$throw;
         }
 
-        $documentid = 'DOC-' . count(self::$calls);
+        $documentid = self::$documentid ?? 'DOC-' . count(self::$calls);
+        self::$heldbase = $content;
 
         return self::$answer === null ? self::sign_bytes($content) : self::$answer;
     }
+
+    /** @var array one entry per document fetched after the fact: the document id. */
+    public static $downloads = [];
+
+    /** @var \Throwable|null thrown instead of handing over a held document, when set. */
+    public static $downloadthrow = null;
+
+    /** @var string|null handed back by a download instead of a signed document, when set. */
+    public static $downloadanswer = null;
+
+    /**
+     * @var string|null what the service reports as the document id, when it reports one.
+     *
+     * A service that keeps the file back answers with this and nothing else; the signing
+     * path then has to fetch it. Left null, the fixture hands the document straight over
+     * like a service that does not hold anything back.
+     */
+    public static $documentid = null;
+
+    /**
+     * Fetches a document the service is holding.
+     *
+     * @param string $documentid the id the service reported
+     * @return string the signed document
+     */
+    protected static function fetch_document(string $documentid): string {
+        self::$downloads[] = $documentid;
+
+        if (self::$downloadthrow) {
+            throw self::$downloadthrow;
+        }
+
+        return self::$downloadanswer === null
+            ? self::sign_bytes(self::$heldbase)
+            : self::$downloadanswer;
+    }
+
+    /** @var string the document the held signature was applied to, as the service has it. */
+    public static $heldbase = '';
 
     /**
      * Returns the document the service would hand back for these bytes.

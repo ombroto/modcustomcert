@@ -91,6 +91,37 @@ whether or not an official signed the certificate.
 `element/tte/tests/signed_issue_undeletable_test.php` holds this, including the other
 direction - unsigned issues still delete, and the bulk paths still clear signed ones.
 
+### A signature that was applied and never arrived
+
+The service may answer a signing request with an `id_dokumen` header instead of the
+document, and keep the file for a second call. When that second call failed, the attempt
+was written down as an ordinary failure and the id was thrown away - so the next attempt
+started from the beginning, spent another signing operation, and put a second signature by
+the same official onto a certificate that already carried theirs.
+
+The id is now written down **before** the download, under a status of its own,
+`awaitingdownload`, in `customcert_tte_signature`. A row in that state means: the
+signature exists at BSrE, the operation has been spent, and this site has no file. The
+next attempt on that issue and element downloads that document and never asks for a
+signature; `signing_session::collect_awaited_document()` is the whole of that path.
+
+Two distinctions this depends on, and neither is cosmetic:
+
+- **Nothing came back** (the client threw) with an id in hand → `awaitingdownload`.
+  **Something came back and was refused** (not a document, or no new signature) → an
+  ordinary failure. Asking the service again for bytes it has already handed over would
+  return the same useless bytes for ever, and the certificate would be stuck with no way
+  to sign it.
+- A download costs no operation, so a failed one charges nothing to the hourly ceiling and
+  writes no new row. The row already says what is true.
+
+An issue holding such a row **cannot be deleted**: the operation was spent, and the row is
+the only record of the id that can still fetch the document. It is not shown as signed in
+the report, because nothing signed can be served for it yet.
+
+`element/tte/tests/download_resume_test.php` holds this, including the one that matters
+most - that a second attempt sends nothing to be signed.
+
 ### Saying which certificates are signed
 
 A signed certificate, one part way along its chain and one nobody has signed look

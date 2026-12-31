@@ -484,7 +484,11 @@ final class signing_session_test extends advanced_testcase {
         $items = signing_queue::items_for_user($fixture->officials[0]);
         $config = signing_loop::config($items);
 
-        $this->assertSame(['signservicefailed', 'signrefusedunknown', 'signtransportfailed'],
+        // awaitingdownload is in the list because repeating it asks the service for a file
+        // it is already holding and never for a signature: free, and the only way the
+        // document ever arrives.
+        $this->assertSame(
+            ['awaitingdownload', 'signservicefailed', 'signrefusedunknown', 'signtransportfailed'],
             $config['retryablereasons']);
 
         foreach (['passphraserejected', 'signauthfailed', signing_session::REASON_TOO_MANY_FAILURES]

@@ -258,13 +258,19 @@ class signing_progress {
             return [];
         }
 
+        // Both statuses that mean an operation was spent. A signature waiting to be
+        // downloaded exists at BSrE whether or not its document ever reached this site, so
+        // the issue holding it is no more deletable than a finished one - and deleting it
+        // would throw away the one record of the document id that can still fetch it.
         [$rowsql, $rowparams] = $DB->get_in_or_equal($issueids, SQL_PARAMS_NAMED, 'issue');
-        $rowparams['status'] = signature_log::STATUS_SIGNED;
+        [$statussql, $statusparams] = $DB->get_in_or_equal(
+            [signature_log::STATUS_SIGNED, signature_log::STATUS_AWAITING_DOWNLOAD],
+            SQL_PARAMS_NAMED, 'status');
         $signed = $DB->get_fieldset_sql(
             "SELECT DISTINCT issueid
                FROM {" . signature_log::TABLE . "}
-              WHERE issueid $rowsql AND status = :status",
-            $rowparams
+              WHERE issueid $rowsql AND status $statussql",
+            $rowparams + $statusparams
         );
 
         [$filesql, $fileparams] = $DB->get_in_or_equal($issueids, SQL_PARAMS_NAMED, 'item');

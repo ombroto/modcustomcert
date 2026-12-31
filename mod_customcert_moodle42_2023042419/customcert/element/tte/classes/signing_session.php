@@ -74,6 +74,15 @@ class signing_session {
     const REASON_TOO_MANY_FAILURES = 'toomanyfailures';
 
     /**
+     * @var string the service signed it and the document has not reached this site yet.
+     *
+     * Not a failure and not a signature, and the only answer of the set that means the
+     * work is already done somewhere else. The official is told to leave it alone: trying
+     * again asks for the document, never for another signature.
+     */
+    const REASON_AWAITING_DOWNLOAD = 'awaitingdownload';
+
+    /**
      * @var string[] the error codes a signing attempt that reached the service can fail with.
      *
      * The REASON_ codes above are refusals this plugin decided on its own, before anything
@@ -85,6 +94,7 @@ class signing_session {
      * exist and the messages were built only from the constants above.
      */
     const FAILURE_REASONS = [
+        'awaitingdownload',
         'signservicefailed',
         'signrefusedunknown',
         'signrequestrefused',
@@ -109,6 +119,9 @@ class signing_session {
      * plugin's own ceiling and would be walked straight back into.
      */
     const RETRYABLE_REASONS = [
+        // Free to repeat and the only way the document ever arrives: it asks the service
+        // for a file it is already holding, never for a signature.
+        'awaitingdownload',
         'signservicefailed',
         'signrefusedunknown',
         'signtransportfailed',
@@ -266,6 +279,18 @@ class signing_session {
                 return self::refused(self::REASON_ALREADY_SIGNED);
             }
 
+            $stored = signed_store::get($context, $issueid);
+
+            // The signature this official already spent, whose document never arrived. It
+            // is finished at BSrE and the service is holding it; all that is left is to
+            // fetch it, and asking to sign again would apply a second signature to a
+            // document that already carries this one - a second operation spent to make
+            // the certificate worse.
+            if ($awaiting = signature_log::get_awaiting_download($issueid, $elementid)) {
+                return static::collect_awaited_document($awaiting, $stored, $context, $template,
+                    $templaterecord, $issue, $element, $issueid, $elementid, $order, $userid);
+            }
+
             if ($order === 1) {
                 // Rendered for signing, not for reading: the learner's copy of an unfinished
                 // certificate carries the PREVIEW watermark, and sending that to the service
@@ -275,7 +300,6 @@ class signing_session {
             } else {
                 // Never re-rendered: a fresh render carries none of the signatures already
                 // applied, so signing it would replace the chain rather than extend it.
-                $stored = signed_store::get($context, $issueid);
                 if (!$stored) {
                     return self::refused(self::REASON_NO_PARTIAL);
                 }
@@ -287,8 +311,16 @@ class signing_session {
 
             try {
                 $documentid = null;
+
+                // Whether bytes ever came back. It is what tells a signature that was
+                // applied and not delivered from an answer that arrived and was no good:
+                // the first can only be recovered by asking the service for the document,
+                // the second cannot be recovered at all and must stay signable.
+                $answered = false;
+
                 $signed = static::send_to_service($content, $filename,
                     $element->get_signer_info($learner, $passphrase), $documentid);
+                $answered = true;
 
                 // The answer has to be a document carrying one more signature than the one
                 // that was sent. api_client already refuses bytes that are not a signed PDF
@@ -307,9 +339,27 @@ class signing_session {
                     throw new service_failure_exception(api_error::service_failure(200, ''));
                 }
             } catch (\moodle_exception $e) {
-                // The error code only. A message can echo back whatever the service chose to
-                // say, and this row outlives the request the passphrase lived in.
-                signature_log::record_failed($issueid, $element, $order, $e, $userid);
+                // A signature that was applied and whose document did not arrive is not a
+                // failure, and recording it as one is what made the next attempt sign the
+                // certificate twice. The id is set by the client the moment the service
+                // reports it, which is before the download it then failed on, so it is in
+                // hand here. Written as its own status, carrying that id: the next attempt
+                // fetches the document instead of asking for a new signature.
+                //
+                // The error code only, in either row. A message can echo back whatever the
+                // service chose to say, and this row outlives the request the passphrase
+                // lived in.
+                // Only when nothing came back. An answer this site did read, and then
+                // refused, says the service is finished with the request - asking it for
+                // the document again would hand over the same useless bytes for ever,
+                // and the certificate would be stuck with no way to sign it.
+                $awaited = !$answered && $documentid !== null && $documentid !== '';
+                if ($awaited) {
+                    signature_log::record_awaiting_download($issueid, $element, $order,
+                        (string) $documentid, $e, $userid);
+                } else {
+                    signature_log::record_failed($issueid, $element, $order, $e, $userid);
+                }
 
                 // Logged after the row, and never allowed to replace the refusal below
                 // with an exception: the ceiling still has to be charged for an attempt
@@ -324,8 +374,11 @@ class signing_session {
 
                 // The one place the hourly ceiling is charged: an attempt was made, an
                 // operation may well have been spent, and it did not produce a signature.
-                // The code is passed through untouched and is not read on the way.
-                return self::attempt_failed($e->errorcode, $elementid);
+                // The code is passed through untouched and is not read on the way - except
+                // where the signature is known to exist at the service, which is a thing
+                // this code knows and the service's own code does not say.
+                return self::attempt_failed(
+                    $awaited ? self::REASON_AWAITING_DOWNLOAD : $e->errorcode, $elementid);
             }
 
             // Kept whatever state it is in: partial or complete, this is what the next
@@ -342,47 +395,149 @@ class signing_session {
             signed_store::store($context, $issueid, $filename, $signed);
             signature_log::record_signed($issueid, $element, $order, $documentid, $userid);
 
-            // The hourly ceiling counts consecutive failures, not failures. A signature has
-            // just landed, so whatever ran out of patience before it was a passing fault
-            // and the count starts again. Without this, ten failures scattered over an hour
-            // stopped a queue of several hundred certificates that was otherwise signing
-            // perfectly: the ceiling exists to stop a channel that answers "no" over and
-            // over from being walked, and a channel that answers "yes" in between is not
-            // that channel.
-            rate_limiter::clear_sign_failures($elementid);
-
-            // After both writes, and wrapped: the signature exists, the document is
-            // stored, and the row is in. A log store that throws from here would unwind a
-            // request whose work is already done and tell the official it failed, sending
-            // them back to spend a second real signing operation on a certificate that
-            // already carries their signature.
-            event_logger::safely(function() use ($elementid, $context, $issueid, $issue,
-                    $order, $documentid, $userid) {
-                event\certificate_signed::create_for_signature($elementid, $context->id,
-                    $issueid, (int) $issue->userid, $order, $documentid, $userid)->trigger();
-            }, 'a signature');
-
-            // Read after the row is written, never before: the row this call just inserted
-            // is part of the count, and asking first would leave the last signature of a
-            // chain looking partial and the learner's mail never sent.
-            $complete = signing_progress::is_complete((int) $templaterecord->id, $issueid);
-            if ($complete) {
-                // The certificate the learner was promised now exists, so the mail the
-                // issue task held back is queued here - the only moment anything can know
-                // the chain has closed.
-                static::queue_certificate_email($issueid, (int) $issue->customcertid);
-            }
-
-            return (object) [
-                'signed' => true,
-                'complete' => $complete,
-                'reason' => null,
-            ];
+            return static::finish_signature($context, $issue, $templaterecord, $issueid, $elementid,
+                $order, $documentid, $userid);
         } finally {
             // Released whatever happened, including on a thrown exception, so a failed
             // signature cannot strand the element until the lock times out.
             $lock->release();
         }
+    }
+
+    /**
+     * Fetches a signature that was applied at the service and never reached this site.
+     *
+     * Only ever reached with the lock held, from attempt_sign(). No document is sent and
+     * no passphrase is involved: the signature exists, the operation that made it has
+     * been spent, and the service is holding the result behind the id in the row. Asking
+     * to sign again instead is what this exists to prevent - it would stack a second
+     * signature by the same official onto a document that already carries theirs, and
+     * spend a second operation to do it.
+     *
+     * A download that fails again leaves the row exactly as it is, so the next attempt
+     * tries the same thing. That is the honest state: there is a signature at BSrE that
+     * this site cannot fetch, and no amount of signing will produce it.
+     *
+     * @param \stdClass $awaiting the waiting signature row
+     * @param \stored_file|null $stored the document as this site has it, when it has one
+     * @param \context $context the certificate activity context
+     * @param \mod_customcert\template $template the certificate's template
+     * @param \stdClass $templaterecord the template row
+     * @param \stdClass $issue the issue being signed
+     * @param element $element the TTE element signing
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id
+     * @param int $order this signature's place in the chain
+     * @param int $userid the account asking
+     * @return \stdClass signed (bool), complete (bool) and reason (an error code, or null)
+     */
+    protected static function collect_awaited_document(\stdClass $awaiting, ?\stored_file $stored,
+            \context $context, \mod_customcert\template $template, \stdClass $templaterecord,
+            \stdClass $issue, element $element, int $issueid, int $elementid, int $order,
+            int $userid): \stdClass {
+        $documentid = (string) $awaiting->documentid;
+        $before = $stored ? $stored->get_content() : '';
+
+        try {
+            $signed = static::fetch_document($documentid);
+
+            // The same question the signing path asks of its answer, with the same
+            // reasoning: what comes back has to be a document, and it has to carry a
+            // signature this site does not already have. Without the second half a service
+            // that hands back the base document unchanged would close the chain on a
+            // certificate nobody signed.
+            if (!signed_pdf::is_signed($signed) || signed_pdf::signature_count($signed) <=
+                    signed_pdf::signature_count($before)) {
+                throw new service_failure_exception(api_error::service_failure(200, ''));
+            }
+        } catch (\moodle_exception $e) {
+            // Nothing is written and nothing is charged. The row already says what is
+            // true, and overwriting it with a failure is exactly what sent the last
+            // attempt back to sign a second time; the hourly ceiling is for requests that
+            // cost the service an operation, and a download costs none.
+            return self::refused(self::REASON_AWAITING_DOWNLOAD);
+        }
+
+        $filename = $stored ? $stored->get_filename() : self::filename_for($template);
+
+        signed_store::store($context, $issueid, $filename, $signed);
+        signature_log::mark_downloaded((int) $awaiting->id);
+
+        return static::finish_signature($context, $issue, $templaterecord, $issueid, $elementid,
+            $order, $documentid, $userid);
+    }
+
+    /**
+     * Finishes a signature whose document is stored and whose row is written.
+     *
+     * Shared by the two ways a signature lands - signed here and now, or fetched after the
+     * fact - because everything from this point on is the same for both and a second copy
+     * of it is a second place for the email, the ceiling and the completeness check to
+     * drift apart.
+     *
+     * @param \context $context the certificate activity context
+     * @param \stdClass $issue the issue that was signed
+     * @param \stdClass $templaterecord the template row
+     * @param int $issueid the customcert_issues id
+     * @param int $elementid the customcert_elements id
+     * @param int $order this signature's place in the chain
+     * @param string|null $documentid the id the service reported, when it reported one
+     * @param int $userid the account that signed
+     * @return \stdClass signed (bool), complete (bool) and reason (always null here)
+     */
+    protected static function finish_signature(\context $context, \stdClass $issue,
+            \stdClass $templaterecord, int $issueid, int $elementid, int $order,
+            ?string $documentid, int $userid): \stdClass {
+        // The hourly ceiling counts consecutive failures, not failures. A signature has
+        // just landed, so whatever ran out of patience before it was a passing fault
+        // and the count starts again. Without this, ten failures scattered over an hour
+        // stopped a queue of several hundred certificates that was otherwise signing
+        // perfectly: the ceiling exists to stop a channel that answers "no" over and
+        // over from being walked, and a channel that answers "yes" in between is not
+        // that channel.
+        rate_limiter::clear_sign_failures($elementid);
+
+        // After both writes, and wrapped: the signature exists, the document is
+        // stored, and the row is in. A log store that throws from here would unwind a
+        // request whose work is already done and tell the official it failed, sending
+        // them back to spend a second real signing operation on a certificate that
+        // already carries their signature.
+        event_logger::safely(function() use ($elementid, $context, $issueid, $issue,
+                $order, $documentid, $userid) {
+            event\certificate_signed::create_for_signature($elementid, $context->id,
+                $issueid, (int) $issue->userid, $order, $documentid, $userid)->trigger();
+        }, 'a signature');
+
+        // Read after the row is written, never before: the row this call just inserted
+        // is part of the count, and asking first would leave the last signature of a
+        // chain looking partial and the learner's mail never sent.
+        $complete = signing_progress::is_complete((int) $templaterecord->id, $issueid);
+        if ($complete) {
+            // The certificate the learner was promised now exists, so the mail the
+            // issue task held back is queued here - the only moment anything can know
+            // the chain has closed.
+            static::queue_certificate_email($issueid, (int) $issue->customcertid);
+        }
+
+        return (object) [
+            'signed' => true,
+            'complete' => $complete,
+            'reason' => null,
+        ];
+    }
+
+    /**
+     * Fetches a document the service is holding, by its id alone.
+     *
+     * A seam, like send_to_service, so the suite can drive a download that fails and one
+     * that succeeds without a real operation being spent. The request itself is
+     * api_client's, unchanged.
+     *
+     * @param string $documentid the id the service reported when it signed
+     * @return string the signed document
+     */
+    protected static function fetch_document(string $documentid): string {
+        return api_client::fetch_signed_pdf($documentid);
     }
 
     /**
