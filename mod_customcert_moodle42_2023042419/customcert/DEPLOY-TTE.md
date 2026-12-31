@@ -375,6 +375,73 @@ ceiling, and the binding check that refuses an element this account does not hol
   course on the same site keeps the file area, since the documents belong to the activity
   context; a restore to another site does not.
 
+## The QR code on a signed certificate, and who may read it
+
+The QR stamped into a signed certificate leads to
+`mod/customcert/element/tte/signed.php?code=...`, which deliberately has no
+`require_login` at the top: the paper has to work in the hands of a prospective employer
+who has no account on this site. But the page then defers to the activity's own
+`verifyany` setting, exactly as the ordinary verification page does:
+
+```php
+if (!$issue->verifyany) {
+    require_login($course, false, $cm);
+    require_capability('mod/customcert:verifycertificate', $context);
+}
+```
+
+So on an activity with `verifyany = 0` the QR leads to a login form instead of the
+document. Nothing is broken; the activity simply says its certificates are not for the
+public, and the QR obeys it. **The two settings have to agree, and only a person can say
+which way.** Printing a QR and then closing the activity is a contradiction; opening an
+activity so a QR works also lets anyone holding a certificate code see the holder's name
+and issue date without logging in, because `verify_certificate.php` reads the same field.
+
+| What | Where |
+|---|---|
+| the reading, and the change | `element/tte/classes/public_verification.php` |
+| the operator's end of it | `element/tte/cli/public_verification.php` |
+| the tests | `element/tte/tests/public_verification_test.php` |
+
+### Finding them
+
+```
+php mod/customcert/element/tte/cli/public_verification.php
+```
+
+Lists the activities whose template carries a TTE element and whose `verifyany` is 0,
+with the course, the activity, how many certificates have been issued and how many of
+those are finished. The finished count goes through the same predicate `signed.php`
+itself uses - a stored completion marker, or a finished chain of signature rows - rather
+than a second copy of that rule written in SQL, so the number says how many QR codes
+would actually serve a document.
+
+Activities with no TTE element are never listed, whatever their `verifyany`. There is no
+signed document behind them, so opening one would disclose its holders' names for nothing.
+
+### Changing them
+
+The script changes nothing unless told to twice over: `--apply`, **and** `--activities`
+naming exactly which ids.
+
+```
+php mod/customcert/element/tte/cli/public_verification.php --apply --activities=271,286,288,290,292
+php mod/customcert/element/tte/cli/public_verification.php --set=0 --apply --activities=271   # undo
+```
+
+`--activities=all` means every id in the list, and is the only way to avoid naming them.
+It is not the default on purpose: this is a disclosure decision per activity, and an
+operator who meant three of five should not get five by typing one flag fewer.
+
+`public_verification::set()` looks the activities up again rather than trusting whatever
+the listing printed, so an activity opened by hand, stripped of its TTE element or deleted
+in between is skipped instead of written to on a stale reading. Each change updates
+`timemodified` and raises `\core\event\course_module_updated`, so the site's own log says
+who opened an activity's certificates and when. The setting is not part of the course
+module cache, so nothing needs rebuilding after it. The signature rows, the stored
+documents and the issues are not touched at all - this is a setting on the activity, and
+`test_the_certificates_themselves_are_untouched` holds it to that.
+
 ## What happens if you upgrade over them
 
 **Installing a stock or newer `mod_customcert` overwrites all of them and silently
