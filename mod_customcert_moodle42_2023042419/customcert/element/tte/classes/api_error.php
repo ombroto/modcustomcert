@@ -61,11 +61,11 @@ class api_error {
     /**
      * @var array the service's numeric codes, as far as they are known.
      *
-     * UNCONFIRMED against this site's own server. Taken from public material in
-     * December 2026 and recorded here so that production answers can be compared with
-     * them: every refusal now stores the code it really carried, so after a handful of
-     * real failures this table can be checked and corrected against the database rather
-     * than against guesswork.
+     * PARTLY CONFIRMED against this site's own server. The table was taken from public
+     * material in December 2026 and recorded here so that production answers could be
+     * compared with it: every refusal stores the code it really carried, so the table is
+     * checked and corrected against the database rather than against guesswork. 2031 has
+     * since been confirmed that way; 2011 has not, and is still marked as a guess below.
      *
      * BSrE's own petunjuk teknis (Esign Client Service v2.2.1, January 2024, in
      * docs/) was read through and documents no failure at all: every endpoint's
@@ -78,8 +78,17 @@ class api_error {
      * is CATEGORY_UNKNOWN, which says nothing about the passphrase.
      */
     const CODES = [
-        // Confirmed enough to act on: the official is told their passphrase was wrong
+        // CONFIRMED against this site's own gateway on 31 December 2026, by signing the
+        // same NIK twice: POST /api/sign/pdf with a deliberately wrong passphrase was
+        // answered HTTP 400 with {"error":"Passphrase anda salah","status_code":2031},
+        // and the same NIK with the right passphrase was answered HTTP 200 with the
+        // signed PDF. So this code means the passphrase and not the account, the
+        // certificate or the document - the official is told their passphrase was wrong
         // and it costs them one of their five attempts.
+        //
+        // Note the HTTP status this arrived with, because it is why get_category() lets
+        // the code outrank it: 400 on its own says only "bad request", which is not
+        // something to spend one of an official's attempts on.
         '2031' => self::CATEGORY_WRONG_PASSPHRASE,
 
         // Still a guess. Recorded, and deliberately NOT presented as a passphrase
