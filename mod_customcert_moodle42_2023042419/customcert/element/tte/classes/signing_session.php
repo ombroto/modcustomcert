@@ -291,20 +291,37 @@ class signing_session {
                     $templaterecord, $issue, $element, $issueid, $elementid, $order, $userid);
             }
 
-            if ($order === 1) {
+            // What is signed is decided by what this certificate already carries, and
+            // never by this element's place in the chain.
+            //
+            // It used to be decided by the place: $order === 1 rendered a fresh document.
+            // Moving an element to the front of a template is a drag in the editor, and it
+            // made that element order 1 for every certificate the template had ever
+            // issued - so the next official to sign re-rendered over a document that
+            // already carried somebody else's signature, and the signature already applied
+            // was gone. The bytes were replaced, both rows still said signed, and nothing
+            // anywhere recorded that it had happened.
+            $signedalready = signing_progress::signed_elementids($issueid);
+
+            if ($signedalready || $stored) {
+                // A document this site is keeping is the only thing that carries the
+                // signatures already applied to it. A fresh render carries none of them,
+                // so signing one would replace the chain rather than extend it.
+                if (!$stored) {
+                    // Signatures on record and no document to extend. Nothing here can put
+                    // that right: rendering fresh would spend an operation on a chain that
+                    // is already part-signed and silently start it again, so the official
+                    // is told instead. element/tte/cli/signing_state.php lists these.
+                    return self::refused(self::REASON_NO_PARTIAL);
+                }
+                $content = $stored->get_content();
+                $filename = $stored->get_filename();
+            } else {
                 // Rendered for signing, not for reading: the learner's copy of an unfinished
                 // certificate carries the PREVIEW watermark, and sending that to the service
                 // would bake "not a valid certificate" into the signed document forever.
                 $content = $template->generate_pdf(false, (int) $issue->userid, true, true);
                 $filename = self::filename_for($template);
-            } else {
-                // Never re-rendered: a fresh render carries none of the signatures already
-                // applied, so signing it would replace the chain rather than extend it.
-                if (!$stored) {
-                    return self::refused(self::REASON_NO_PARTIAL);
-                }
-                $content = $stored->get_content();
-                $filename = $stored->get_filename();
             }
 
             $learner = \core_user::get_user((int) $issue->userid, '*', MUST_EXIST);

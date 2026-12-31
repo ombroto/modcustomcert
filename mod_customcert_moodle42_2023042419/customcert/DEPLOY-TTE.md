@@ -271,6 +271,34 @@ On this site at the time of writing: 3 issues had a document and no rows (2 of t
 on a TTE template, behind an element bound to nobody), and 0 had a document with only
 failed rows.
 
+## Editing a template after a certificate has been signed
+
+What gets sent to the service used to be decided by the element's place in the chain:
+`$order === 1` rendered a fresh document, anything later extended the stored one. Moving a
+TTE element to the front of a template is **one drag in the editor**, and it made that
+element order 1 for every certificate the template had ever issued. The next official to
+sign therefore re-rendered over a document that already carried somebody else's signature,
+the applied signature was gone, both rows still said signed, and nothing anywhere recorded
+that it had happened.
+
+`element/tte/classes/signing_session.php` now decides from what the certificate already
+carries, inside the signing lock:
+
+| What is there | What happens |
+|---|---|
+| a signature row, or a kept document, or both | the kept document is signed again, so the chain is extended |
+| a signature row and **no** document | refused as `nopartialdocument`. Nothing is sent, so no operation is spent. `element/tte/cli/signing_state.php` lists these |
+| neither | rendered fresh, with the PREVIEW watermark suppressed |
+
+A kept document with no rows is extended rather than replaced on purpose: whether it is a
+finished certificate or an abandoned half-signed one is not knowable from here, and the
+signatures it carries are in the document and nowhere else.
+
+The chain order itself is still read from the template, by
+`signing_progress::predecessors_signed()`. Reordering a template therefore still changes
+whose turn it is next; what it can no longer do is destroy a signature that has already
+been applied.
+
 ## What happens if you upgrade over them
 
 **Installing a stock or newer `mod_customcert` overwrites all of them and silently
