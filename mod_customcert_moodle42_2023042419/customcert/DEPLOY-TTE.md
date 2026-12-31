@@ -338,6 +338,43 @@ A template restored from a backup, or one edited before this version, can still 
 an extra official already in place. The marker is what holds the line there - the delivered
 certificate stays complete and the extra official is never offered it.
 
+## One typo, one check
+
+`amd/src/signing_session.js` asked the server about every element in the official's queue
+in turn, and `signing_request::verify()` answers about a **NIK**: an official named on five
+templates under one NIK meant five requests, five charged attempts and five of the hour's
+checks for a single typo. Past fifteen elements `rate_limiter::VERIFIES_PER_HOUR` shut the
+official out of a queue they had not begun.
+
+`verify()` now reports which elements its answer speaks for, as `covered`, and the browser
+records the verdict against all of them and asks about none of them again. **Element ids
+only** - the NIK is never sent to a browser, which `no_passphrase_storage_test` holds
+separately. An element registered to a different NIK is not in the list, which is the case
+the per-element loop existed for in the first place: a typo in one element's NIK means an
+answer about the other is not an answer about this one.
+
+The server-side safeguards are untouched: `signer_store::MAX_ATTEMPTS`, the hourly verify
+ceiling, and the binding check that refuses an element this account does not hold.
+
+## Supporting work
+
+| What | Where | Why |
+|---|---|---|
+| sign and download share one timeout budget | `element/tte/classes/api_client.php`, `start_sign_budget()` and `remaining_sign_budget()` | each request used to get the whole timeout; 50 + 50 is past the reverse proxy's 60, so the browser got a 504 for a signature that had been applied. The download now gets what the signing request left, never less than `MINIMUM_TIMEOUT` seconds - a failure there is recorded as awaiting its document and collected next time |
+| the NIK must be exactly 16 digits | `element/tte/classes/element.php`, `validate_form_elements()` | the service answers "signer not registered" to anything else, which arrives much later as a failure the official is blamed for. Whitespace pasted in from a spreadsheet is cleaned rather than refused |
+| the issue being rendered is named | `classes/template.php` (`current_issue()`), `element/tte/classes/element.php` (`get_verification_url()`), `element/code` and `element/qrcode` | `customcert_issues` has no unique index on (userid, customcertid) and the issuing task can run twice. A QR code or code naming the learner's other issue is stamped into the signed document for good. This site has no duplicate issues today; this is prevention |
+
+### Reported, not changed
+
+- **Duplicate issues.** None on this site at the time of writing. The unique index is not
+  added here: adding one to a table that may hold duplicates on another site fails the
+  upgrade, and deciding which of two issues to keep is not a decision code should make.
+- **Backup and restore.** `backup/moodle2/` does not mention TTE at all, so a course backup
+  carries the template and its elements but neither the signed documents nor the signature
+  history. A restored course therefore looks like a template nobody has signed. Restoring a
+  course on the same site keeps the file area, since the documents belong to the activity
+  context; a restore to another site does not.
+
 ## What happens if you upgrade over them
 
 **Installing a stock or newer `mod_customcert` overwrites all of them and silently

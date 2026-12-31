@@ -320,7 +320,7 @@ class signing_session {
                 // Rendered for signing, not for reading: the learner's copy of an unfinished
                 // certificate carries the PREVIEW watermark, and sending that to the service
                 // would bake "not a valid certificate" into the signed document forever.
-                $content = $template->generate_pdf(false, (int) $issue->userid, true, true);
+                $content = $template->generate_pdf(false, (int) $issue->userid, true, true, $issueid);
                 $filename = self::filename_for($template);
             }
 
@@ -336,7 +336,7 @@ class signing_session {
                 $answered = false;
 
                 $signed = static::send_to_service($content, $filename,
-                    $element->get_signer_info($learner, $passphrase), $documentid);
+                    $element->get_signer_info($learner, $passphrase, $issueid), $documentid);
                 $answered = true;
 
                 // The answer has to be a document carrying one more signature than the one

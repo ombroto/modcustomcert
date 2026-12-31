@@ -41,6 +41,18 @@ class api_client {
     const DEFAULT_SIGN_TIMEOUT = 50;
 
     /**
+     * @var int the least a single request is ever given, in seconds.
+     *
+     * A request with no time left is still made rather than skipped: the service may
+     * answer at once, and if it does not, the failure is recorded as a signature awaiting
+     * its document, which the next attempt collects.
+     */
+    const MINIMUM_TIMEOUT = 2;
+
+    /** @var float|null when the current signing operation's budget runs out. */
+    private static $signdeadline = null;
+
+    /**
      * Sends a PDF to the TTE signing service and returns the signed PDF.
      *
      * @param string $pdfcontent the raw, unsigned PDF bytes
@@ -99,8 +111,11 @@ class api_client {
         // send() is the seam a test subclass replaces to answer with a real status; self::
         // would not late-static-bind to it, and the tests built on it would be exercising
         // the real transport while believing otherwise.
+        // Signing and collecting the document share one budget; see start_sign_budget().
+        self::start_sign_budget();
+
         list($response, $httpcode, $contenttype, $headers) = static::send($username, $password,
-            self::get_sign_timeout(), 'post', rtrim($apiurl, '/') . '/api/sign/pdf', $params);
+            self::remaining_sign_budget(), 'post', rtrim($apiurl, '/') . '/api/sign/pdf', $params);
 
         if ($httpcode < 200 || $httpcode >= 300) {
             throw static::failure_for(api_error::from_response($httpcode, $response), $signerinfo);
@@ -252,6 +267,45 @@ class api_client {
     }
 
     /**
+     * Starts the budget one signing operation has to finish in.
+     *
+     * Signing and collecting the document are two requests to the service, and each used
+     * to be given the whole timeout. Fifty seconds of signing plus fifty of downloading is
+     * a hundred, and the reverse proxy in front of this site gives up at sixty: the
+     * official's browser was handed a 504 for a signature that had been applied, which
+     * reads as a failure and invites them to spend another one.
+     *
+     * So the pair share a budget. Whatever the signing request did not use is what is left
+     * for the download, never more.
+     *
+     * @return void
+     */
+    private static function start_sign_budget(): void {
+        self::$signdeadline = microtime(true) + self::get_sign_timeout();
+    }
+
+    /**
+     * How many seconds the current operation has left, as a timeout for one request.
+     *
+     * Never zero: a timeout of zero means wait for ever, which is the thing being avoided.
+     * A download given one second will usually fail, and failing is the right answer at
+     * that point - the signature was applied and signature_log records it as awaiting its
+     * document, so the next attempt collects it instead of signing again.
+     *
+     * @return int seconds
+     */
+    private static function remaining_sign_budget(): int {
+        if (self::$signdeadline === null) {
+            return self::get_sign_timeout();
+        }
+
+        // Rounded up, not down: the first request of an operation asks a fraction of a
+        // millisecond after the budget was started, and rounding down would quietly give
+        // it one second less than the site configured.
+        return max(self::MINIMUM_TIMEOUT, (int) ceil(self::$signdeadline - microtime(true)));
+    }
+
+    /**
      * How long to let a signing request run before giving up on it.
      *
      * @return int seconds
@@ -362,6 +416,10 @@ class api_client {
 
         list($apiurl, $username, $password) = self::get_credentials();
 
+        // A fresh budget: this is a request of its own, made long after the signature was
+        // applied, and it has the whole of the allowance to collect one document.
+        self::start_sign_budget();
+
         return static::download_signed_pdf($apiurl, $username, $password, $documentid);
     }
 
@@ -379,7 +437,7 @@ class api_client {
     protected static function download_signed_pdf(string $apiurl, string $username, string $password,
             string $documentid): string {
         list($response, $httpcode, $contenttype) = static::send($username, $password,
-            self::get_sign_timeout(), 'get',
+            self::remaining_sign_budget(), 'get',
             rtrim($apiurl, '/') . '/api/sign/download/' . rawurlencode($documentid));
 
         if ($httpcode < 200 || $httpcode >= 300) {

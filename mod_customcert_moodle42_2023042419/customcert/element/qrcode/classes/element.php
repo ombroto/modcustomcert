@@ -150,9 +150,20 @@ class element extends \mod_customcert\element {
                      WHERE ci.userid = :userid
                        AND cp.id = :pageid";
 
+            // The issue the render was asked for, when the caller named one, for the same
+            // reason the code element reads it: a learner can hold two issues of one
+            // certificate, and a QR code naming the other one is printed into the document
+            // for good.
+            $named = \mod_customcert\template::current_issue();
+            $params = ['userid' => $user->id, 'pageid' => $this->get_pageid()];
+
+            if ($named && (int) $named->userid === (int) $user->id) {
+                $sql .= ' AND ci.id = :issueid';
+                $params['issueid'] = (int) $named->id;
+            }
+
             // Now we can get the issue for this user.
-            $issue = $DB->get_record_sql($sql, ['userid' => $user->id, 'pageid' => $this->get_pageid()],
-                '*', MUST_EXIST);
+            $issue = $DB->get_record_sql($sql, $params, MUST_EXIST);
             $code = $issue->code;
 
             $context = \context::instance_by_id($issue->contextid);

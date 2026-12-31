@@ -55,6 +55,21 @@ namespace mod_customcert;
 class template {
 
     /**
+     * @var \stdClass|null The issue the render under way is for, while one is under way.
+     *
+     * Elements are handed the user, not the issue, and several of them then look the issue
+     * up from the user alone. customcert_issues has no unique index on
+     * (userid, customcertid) and the issuing task can run twice, so that lookup can answer
+     * with a different issue from the one the caller is rendering - and the code or QR code
+     * printed on the document would then name the other certificate. Printed once into a
+     * signed PDF, it cannot be corrected.
+     *
+     * Set for the length of one render and cleared afterwards, so an element asking about
+     * it outside a render gets nothing rather than a stale answer. See current_issue().
+     */
+    protected static $renderissue = null;
+
+    /**
      * @var int $id The id of the template.
      */
     protected $id;
@@ -420,66 +435,79 @@ class template {
                 }
             }
 
-            // Loop through the pages and display their content.
-            // If a TTE (electronic signature) element is found, remember it so the
-            // complete document can be sent for signing once all pages are rendered.
-            $ttesigners = [];
-            foreach ($pages as $page) {
-                // Add the page to the PDF.
-                if ($page->width > $page->height) {
-                    $orientation = 'L';
-                } else {
-                    $orientation = 'P';
-                }
-                $pdf->AddPage($orientation, [$page->width, $page->height]);
-                $pdf->SetMargins($page->leftmargin, 0, $page->rightmargin);
-                // Get the elements for the page.
-                if ($elements = $DB->get_records('customcert_elements', ['pageid' => $page->id], 'sequence ASC')) {
-                    // Loop through and display.
-                    foreach ($elements as $element) {
-                        // Get an instance of the element class.
-                        if ($e = \mod_customcert\element_factory::get_element_instance($element)) {
-                            $e->render($pdf, $preview, $user);
-                            if ($e instanceof \customcertelement_tte\element) {
-                                // Every one of them, in the order the designer arranged
-                                // them. Keeping only the last would silently drop the
-                                // other officials the certificate was meant to carry.
-                                $ttesigners[] = $e;
+            // The issue this render is for, for the elements that print something naming
+            // the certificate. See current_issue().
+            if ($issueid !== null) {
+                self::$renderissue = $this->find_issue($user, $customcert, $issueid) ?: null;
+            }
+
+            try {
+                // Loop through the pages and display their content.
+                // If a TTE (electronic signature) element is found, remember it so the
+                // complete document can be sent for signing once all pages are rendered.
+                $ttesigners = [];
+                foreach ($pages as $page) {
+                    // Add the page to the PDF.
+                    if ($page->width > $page->height) {
+                        $orientation = 'L';
+                    } else {
+                        $orientation = 'P';
+                    }
+                    $pdf->AddPage($orientation, [$page->width, $page->height]);
+                    $pdf->SetMargins($page->leftmargin, 0, $page->rightmargin);
+                    // Get the elements for the page.
+                    if ($elements = $DB->get_records('customcert_elements', ['pageid' => $page->id], 'sequence ASC')) {
+                        // Loop through and display.
+                        foreach ($elements as $element) {
+                            // Get an instance of the element class.
+                            if ($e = \mod_customcert\element_factory::get_element_instance($element)) {
+                                $e->render($pdf, $preview, $user);
+                                if ($e instanceof \customcertelement_tte\element) {
+                                    // Every one of them, in the order the designer arranged
+                                    // them. Keeping only the last would silently drop the
+                                    // other officials the certificate was meant to carry.
+                                    $ttesigners[] = $e;
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Check the $customcert exists as it is false when previewing from mod/customcert/manage_templates.php.
-            if ($customcert) {
-                // We restore original language.
-                if ($userlang != $customcert->language) {
-                    mod_customcert_force_current_language($userlang);
+                // Check the $customcert exists as it is false when previewing from mod/customcert/manage_templates.php.
+                if ($customcert) {
+                    // We restore original language.
+                    if ($userlang != $customcert->language) {
+                        mod_customcert_force_current_language($userlang);
+                    }
                 }
-            }
 
-            // A TTE element makes the certificate legally signed, and only the official's
-            // signing session can do that. Everyone else gets the stored signed file or a
-            // watermarked preview. Skip this while previewing the template: the TTE element
-            // already draws a placeholder for that case, and skip it for the signing
-            // session, which needs the document as rendered so the service can sign it.
-            if ($ttesigners && !$preview && !$forsigning) {
-                $content = $this->get_certificate_document($pdf, $user, $customcert, $issueid);
+                // A TTE element makes the certificate legally signed, and only the official's
+                // signing session can do that. Everyone else gets the stored signed file or a
+                // watermarked preview. Skip this while previewing the template: the TTE element
+                // already draws a placeholder for that case, and skip it for the signing
+                // session, which needs the document as rendered so the service can sign it.
+                if ($ttesigners && !$preview && !$forsigning) {
+                    $content = $this->get_certificate_document($pdf, $user, $customcert, $issueid);
+
+                    if ($return) {
+                        return $content;
+                    }
+
+                    certificate::send_pdf_content($content, $filename, $deliveryoption);
+                    return;
+                }
 
                 if ($return) {
-                    return $content;
+                    return $pdf->Output('', 'S');
                 }
 
-                certificate::send_pdf_content($content, $filename, $deliveryoption);
-                return;
+                $pdf->Output($filename, $deliveryoption);
+            } finally {
+                // However this render leaves - returned bytes, streamed file, or an
+                // exception from an element - the issue it was for is not left behind for
+                // the next one to read. See current_issue().
+                self::$renderissue = null;
             }
-
-            if ($return) {
-                return $pdf->Output('', 'S');
-            }
-
-            $pdf->Output($filename, $deliveryoption);
         }
     }
 
@@ -542,6 +570,21 @@ class template {
                 \mod_customcert\event\template_updated::create_from_template($copytotemplate)->trigger();
             }
         }
+    }
+
+    /**
+     * Returns the issue the render under way is for, when a caller named one.
+     *
+     * Read by the elements that print something identifying the certificate - the code and
+     * the QR code - so they name the issue being rendered rather than whichever of the
+     * learner's issues their own query answers with. Null outside a render, and null when
+     * the caller did not name an issue, in which case those elements fall back to the
+     * lookup they have always done.
+     *
+     * @return \stdClass|null the issue row
+     */
+    public static function current_issue(): ?\stdClass {
+        return self::$renderissue;
     }
 
     /**

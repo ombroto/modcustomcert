@@ -328,6 +328,17 @@ class element extends \mod_customcert\element {
         $errors += \mod_customcert\element_helper::validate_form_element_width($data, false);
         $errors += \mod_customcert\element_helper::validate_form_element_height($data, false);
 
+        // Exactly sixteen digits, checked on the server. A NIK is a fixed-length
+        // national identity number and the service answers "signer not registered" to
+        // anything else - which arrives as a failure the official is blamed for, long
+        // after the operator typed it, with nothing to say the number was simply the
+        // wrong length. The field accepts whatever a keyboard produces, so the digits are
+        // not assumed: a space pasted in from a spreadsheet is the usual cause.
+        $nik = trim((string) ($data['nik'] ?? ''));
+        if (!$this->nik_is_locked($nik) && !preg_match('/^[0-9]{16}$/', $nik)) {
+            $errors['nik'] = get_string('nikinvalid', 'customcertelement_tte');
+        }
+
         // A new official on a template whose certificates are already signed. Reported as
         // a form error rather than thrown, because the operator is standing in front of
         // the form and the thing they need is the sentence telling them to make a new
@@ -489,7 +500,10 @@ class element extends \mod_customcert\element {
         }
 
         return json_encode([
-            'nik' => $data->nik,
+            // Trimmed, because the field is validated trimmed: whitespace pasted in from a
+            // spreadsheet is accepted and cleaned here, rather than stored and then
+            // refused by the service as an unregistered signer.
+            'nik' => trim((string) $data->nik),
             'tampilan' => $data->tampilan,
             'height' => !empty($data->height) ? (int) $data->height : 0,
             'redaksi' => $data->redaksi ?? '',
@@ -704,7 +718,7 @@ class element extends \mod_customcert\element {
      * @param string $passphrase the passphrase the signing official supplied this request
      * @return array
      */
-    public function get_signer_info(\stdClass $user, string $passphrase): array {
+    public function get_signer_info(\stdClass $user, string $passphrase, ?int $issueid = null): array {
         $ttedata = json_decode($this->get_data());
 
         $info = [
@@ -719,7 +733,7 @@ class element extends \mod_customcert\element {
         if ($info['tampilan'] === 'visible') {
             // The service rejects a visible signature with "Link QR harus diisi"
             // unless it is told what the stamped QR code should point at.
-            $info['linkqr'] = $this->get_verification_url($user);
+            $info['linkqr'] = $this->get_verification_url($user, $issueid);
             $info['placement'] = $this->get_placement();
 
             // Listed among the main parameters the service documents, and the only
@@ -798,11 +812,31 @@ class element extends \mod_customcert\element {
      * This is the same certificate verification page the qrcode element links to,
      * which is the only address on the site that says anything about this document.
      *
+     * The issue is named by the caller whenever the caller knows it, and the signing
+     * session always does. Without it the query answers with whichever of the learner's
+     * issues the database returns first: customcert_issues has no unique index on
+     * (userid, customcertid) and the issuing task can be called twice, so a learner can
+     * hold two issues of the same certificate. The QR code stamped into a signed document
+     * cannot be corrected afterwards, and one pointing at the other issue's code would
+     * send every reader of that certificate to a page about a different document.
+     *
      * @param \stdClass $user the user the certificate is being generated for
+     * @param int|null $issueid the issue being signed, when the caller knows which it is
      * @return string the verification url, or the site home if no issue exists yet
      */
-    public function get_verification_url(\stdClass $user): string {
+    public function get_verification_url(\stdClass $user, ?int $issueid = null): string {
         global $DB;
+
+        $params = ['userid' => $user->id, 'pageid' => $this->get_pageid()];
+
+        // Matched on the learner and this template's page as well as the id, so an issue
+        // named by a caller that does not belong to this certificate finds nothing rather
+        // than being trusted.
+        $named = '';
+        if ($issueid !== null) {
+            $named = ' AND ci.id = :issueid';
+            $params['issueid'] = $issueid;
+        }
 
         $sql = "SELECT c.id, c.verifyany, ct.contextid, ci.code
                   FROM {customcert_issues} ci
@@ -813,9 +847,10 @@ class element extends \mod_customcert\element {
                   JOIN {customcert_pages} cp
                     ON cp.templateid = ct.id
                  WHERE ci.userid = :userid
-                   AND cp.id = :pageid";
+                   AND cp.id = :pageid" . $named . "
+              ORDER BY ci.id DESC";
 
-        $issue = $DB->get_record_sql($sql, ['userid' => $user->id, 'pageid' => $this->get_pageid()]);
+        $issue = $DB->get_record_sql($sql, $params, IGNORE_MULTIPLE);
 
         // Without an issue there is nothing to verify, but the service still demands a
         // link, and failing the whole signing over a QR target would be worse.

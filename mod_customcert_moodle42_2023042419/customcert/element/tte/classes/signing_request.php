@@ -102,8 +102,15 @@ class signing_request {
         // asked, because a refusal has to be charged to exactly the same set. The row
         // the browser named is in it whether or not the queue lists its element, so a
         // refusal always costs at least the attempt it used to cost.
+        $samenik = self::elements_for_nik($userid, $nik);
         $rowids = array_values(array_unique(array_merge([(int) $signer->id],
-            self::rows_for_nik($userid, $nik))));
+            array_values($samenik))));
+
+        // Which elements this one answer speaks for, so the browser can mark them all and
+        // ask about none of them again. Element ids only - the NIK they share is never
+        // sent anywhere near a browser - and the element the browser named is always in
+        // the list, whether or not its certificates are in the queue right now.
+        $covered = array_values(array_unique(array_merge([$elementid], array_keys($samenik))));
 
         try {
             static::check_with_service($nik, $passphrase);
@@ -112,7 +119,7 @@ class signing_request {
             // nothing. Nothing was heard back either, so there are no codes to record.
             static::log_check_failed($elementid, $e->errorcode, null, $userid);
 
-            return self::refused($e->errorcode, $e->getMessage());
+            return self::refused($e->errorcode, $e->getMessage(), null, $covered);
         } catch (service_auth_exception | service_failure_exception | request_refused_exception
                 | passphrase_rejected_exception $e) {
             // One branch for every failure the service itself produced, because the
@@ -125,7 +132,7 @@ class signing_request {
             if ($error === null || !$error->costs_an_attempt()) {
                 static::log_check_failed($elementid, $e->errorcode, $error, $userid);
 
-                return self::refused($e->errorcode, $e->getMessage());
+                return self::refused($e->errorcode, $e->getMessage(), null, $covered);
             }
 
             // The category, not the packed string: the two codes have columns of their
@@ -135,7 +142,8 @@ class signing_request {
             static::log_rejected($elementid, $error, $left, $userid);
 
             return self::refused($e->errorcode, $e->getMessage() . ' ' .
-                get_string('passphraseattemptsleft', 'customcertelement_tte', $left), $left);
+                get_string('passphraseattemptsleft', 'customcertelement_tte', $left), $left,
+                $covered);
         } catch (\moodle_exception $e) {
             // Something that is not a service answer at all - a misconfigured endpoint,
             // a bug. It is charged, because it cannot be shown to be harmless, and a
@@ -143,7 +151,7 @@ class signing_request {
             $left = self::spend_attempt($rowids, $e->errorcode);
             static::log_rejected($elementid, null, $left, $userid);
 
-            return self::refused($e->errorcode, $e->getMessage(), $left);
+            return self::refused($e->errorcode, $e->getMessage(), $left, $covered);
         }
 
         // All this records is that a passphrase was accepted - the passphrase itself is
@@ -164,6 +172,7 @@ class signing_request {
             'reason' => null,
             'attemptsleft' => null,
             'message' => get_string('signingverified', 'customcertelement_tte'),
+            'covered' => $covered,
         ];
     }
 
@@ -265,12 +274,17 @@ class signing_request {
      * @param int|null $attemptsleft how many tries are left, when an attempt was spent
      * @return array
      */
-    protected static function refused(string $reason, string $message, ?int $attemptsleft = null): array {
+    protected static function refused(string $reason, string $message, ?int $attemptsleft = null,
+            array $covered = []): array {
         return [
             'verified' => false,
             'reason' => $reason,
             'attemptsleft' => $attemptsleft,
             'message' => $message,
+            // The elements this answer speaks for. A refusal about a NIK is a refusal for
+            // every element registered to it, and asking again element by element is what
+            // spent one official's whole budget on one typo.
+            'covered' => array_values($covered),
         ];
     }
 
@@ -312,13 +326,31 @@ class signing_request {
      * @return int[] signer row ids
      */
     protected static function rows_for_nik(int $userid, string $nik): array {
+        return array_values(self::elements_for_nik($userid, $nik));
+    }
+
+    /**
+     * Finds this official's queued elements that sign for one NIK, with their signer rows.
+     *
+     * Keyed by element because the browser is told which elements an answer speaks for and
+     * must never be told the NIK itself. One answer about one registered certificate
+     * settles every element of it, and the loop then asks about none of them again: five
+     * elements under one NIK used to mean five requests, five charged attempts and five
+     * of the hour's checks for a single typo, and past fifteen elements the hourly ceiling
+     * locked the official out of a queue they had not started.
+     *
+     * @param int $userid the official's account
+     * @param string $nik the signer's NIK
+     * @return array elementid => signer row id
+     */
+    protected static function elements_for_nik(int $userid, string $nik): array {
         global $DB;
 
         if ($nik === '') {
             return [];
         }
 
-        $rowids = [];
+        $rows = [];
         $elementids = array_unique(array_map(fn($item) => (int) $item->elementid,
             signing_queue::items_for_user($userid)));
 
@@ -331,10 +363,10 @@ class signing_request {
             $elementdata = json_decode((string) $DB->get_field('customcert_elements', 'data',
                 ['id' => $elementid]));
             if ((string) ($elementdata->nik ?? '') === $nik) {
-                $rowids[] = (int) $signer->id;
+                $rows[(int) $elementid] = (int) $signer->id;
             }
         }
 
-        return $rowids;
+        return $rows;
     }
 }

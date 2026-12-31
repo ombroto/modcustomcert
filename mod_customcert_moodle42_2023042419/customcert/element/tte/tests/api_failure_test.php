@@ -46,8 +46,18 @@ class answering_api_client extends api_client {
     /** @var \Throwable|null thrown instead of answering, for a transport failure. */
     public static $throw = null;
 
-    /** @var array every call made, as [username, method, url, params]. */
+    /** @var array every call made, as [username, method, url, params, timeout]. */
     public static $calls = [];
+
+    /**
+     * @var float how long each answer pretends to take, in seconds.
+     *
+     * For the budget the signing request and the download share: a download handed the
+     * whole timeout again can run the pair past the reverse proxy's sixty seconds, and
+     * the only way to see that the second request is given what the first left is to have
+     * the first take some time.
+     */
+    public static $delay = 0.0;
 
     /**
      * Clears the queue between tests.
@@ -56,6 +66,7 @@ class answering_api_client extends api_client {
         self::$answers = [];
         self::$throw = null;
         self::$calls = [];
+        self::$delay = 0.0;
     }
 
     /**
@@ -84,7 +95,11 @@ class answering_api_client extends api_client {
      */
     protected static function send(string $username, string $password, int $timeout,
             string $method, string $url, array $params = []): array {
-        self::$calls[] = [$username, $method, $url, $params];
+        self::$calls[] = [$username, $method, $url, $params, $timeout];
+
+        if (self::$delay > 0) {
+            usleep((int) round(self::$delay * 1000000));
+        }
 
         if (self::$throw !== null) {
             throw self::$throw;

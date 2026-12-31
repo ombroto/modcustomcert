@@ -216,6 +216,32 @@ define([], function() {
             };
 
             /**
+             * Writes one answer's verdict against every element it speaks for.
+             *
+             * The server answers about a registered certificate, which is named by a NIK,
+             * and an official can hold several elements registered to the same one. It
+             * reports which elements its answer covers - element ids only, never the NIK -
+             * so one request settles all of them. Asking element by element instead spent
+             * one charged attempt and one of the hour's checks per element: five elements
+             * meant a single typo cost five of each, and past fifteen the hourly ceiling
+             * shut the official out of a queue they had not begun.
+             *
+             * @param {Object} verdicts what the service has said so far, by element id
+             * @param {Number} elementid the element that was asked about
+             * @param {Object} answer the server's answer, which may name other elements
+             * @param {Boolean|String} verdict true, or the message to show
+             */
+            var recordVerdict = function(verdicts, elementid, answer, verdict) {
+                verdicts[elementid] = verdict;
+
+                if (answer && answer.covered && answer.covered.length) {
+                    answer.covered.forEach(function(covered) {
+                        verdicts[covered] = verdict;
+                    });
+                }
+            };
+
+            /**
              * Walks the queue, one certificate per request, and then forgets everything.
              *
              * @param {String} accepted the passphrase the service has just accepted
@@ -435,11 +461,12 @@ define([], function() {
                                 // Remembered either way, so one element is asked about once
                                 // however many certificates of it are in the queue - each
                                 // refused answer spends one of that element's attempts.
-                                verdicts[item.elementid] = (answer && answer.verified)
-                                    ? true
-                                    : (answer && answer.message
-                                        ? answer.message
-                                        : config.strings.networkfailed);
+                                recordVerdict(verdicts, item.elementid, answer,
+                                    (answer && answer.verified)
+                                        ? true
+                                        : (answer && answer.message
+                                            ? answer.message
+                                            : config.strings.networkfailed));
                                 next();
                             }).catch(function(failure) {
                                 verdicts[item.elementid] = describeFailure(failure, false);
@@ -600,6 +627,13 @@ define([], function() {
                  * @param {Number} index which element of the queue to ask about
                  */
                 var prove = function(index) {
+                    // Past anything a previous answer already settled. A refusal about one
+                    // element is a refusal for every element of the same registered
+                    // certificate, and asking about those again is the cost this avoids.
+                    while (index < elements.length && proved[elements[index]] !== undefined) {
+                        index++;
+                    }
+
                     if (index >= elements.length) {
                         // Not one element of this queue accepted it, so it is still the
                         // official's to correct: the field comes back and this copy goes.
@@ -622,7 +656,7 @@ define([], function() {
                     post({elementid: elementid, action: 'verify'}, passphrase)
                         .then(function(answer) {
                             if (answer && answer.verified) {
-                                proved[elementid] = true;
+                                recordVerdict(proved, elementid, answer, true);
 
                                 // No second submit for a session that is already running.
                                 form.style.display = 'none';
@@ -632,9 +666,10 @@ define([], function() {
                                 return;
                             }
 
-                            proved[elementid] = (answer && answer.message)
-                                ? answer.message
-                                : config.strings.networkfailed;
+                            recordVerdict(proved, elementid, answer,
+                                (answer && answer.message)
+                                    ? answer.message
+                                    : config.strings.networkfailed);
                             prove(index + 1);
                         }).catch(function(failure) {
                             proved[elementid] = describeFailure(failure, false);

@@ -295,4 +295,88 @@ class element_test extends advanced_testcase {
         $this->assertStringContainsString('width: 30mm', $html);
         $this->assertStringContainsString('height: 30mm', $html);
     }
+
+    /**
+     * A NIK that is not sixteen digits is refused by the form, on the server.
+     *
+     * The service answers "signer not registered" to anything else, which arrives as a
+     * failure the official is blamed for, long after the operator typed it, with nothing
+     * to say the number was simply the wrong length. A space pasted in from a spreadsheet
+     * is the usual cause, which is why the digits are not assumed.
+     *
+     * @dataProvider bad_niks
+     * @param string $nik what was typed into the field
+     */
+    public function test_a_nik_that_is_not_sixteen_digits_is_refused(string $nik): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+        $official = $this->getDataGenerator()->create_user();
+
+        $errors = $element->validate_form_elements(
+            ['nik' => $nik, 'signeruser' => $official->email, 'width' => 30, 'height' => 30], []);
+
+        $this->assertArrayHasKey('nik', $errors);
+        $this->assertSame(get_string('nikinvalid', 'customcertelement_tte'), $errors['nik']);
+    }
+
+    /**
+     * The NIKs that must be refused.
+     *
+     * @return array[] one NIK per case
+     */
+    public function bad_niks(): array {
+        return [
+            'too short' => ['317500000000000'],
+            'too long' => ['31750000000000012'],
+            'a space in it' => ['3175 00000000001'],
+            'letters' => ['317500000000000X'],
+            'empty' => [''],
+        ];
+    }
+
+    /**
+     * Whitespace pasted in around the digits is cleaned rather than refused.
+     *
+     * A NIK copied out of a spreadsheet arrives with a space on one end often enough that
+     * refusing it would be the wrong answer; storing it with the space is worse, because
+     * the service then answers that the signer is not registered.
+     */
+    public function test_whitespace_around_the_digits_is_cleaned(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+        $official = $this->getDataGenerator()->create_user();
+
+        $this->assertArrayNotHasKey('nik', $element->validate_form_elements(
+            ['nik' => ' 3175000000000002 ', 'signeruser' => $official->email,
+                'width' => 30, 'height' => 30], []));
+
+        $stored = json_decode($element->save_unique_data((object) [
+            'nik' => ' 3175000000000002 ',
+            'tampilan' => 'invisible',
+            'height' => 30,
+        ]));
+
+        $this->assertSame('3175000000000002', $stored->nik);
+    }
+
+    /**
+     * Sixteen digits is accepted.
+     */
+    public function test_sixteen_digits_is_accepted(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $element = $this->build_element(['nik' => '3175000000000001', 'tampilan' => 'invisible', 'height' => 30]);
+        $official = $this->getDataGenerator()->create_user();
+
+        $errors = $element->validate_form_elements(
+            ['nik' => '3175000000000002', 'signeruser' => $official->email,
+                'width' => 30, 'height' => 30], []);
+
+        $this->assertArrayNotHasKey('nik', $errors);
+    }
 }

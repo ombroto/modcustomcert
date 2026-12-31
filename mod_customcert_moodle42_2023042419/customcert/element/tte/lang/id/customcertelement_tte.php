@@ -102,6 +102,7 @@ $string['privacy:metadata:preference:signernotice'] = 'Kapan pejabat penanda tan
 $string['privacy:path:signedcertificate'] = 'Sertifikat tertandatangani';
 $string['insecuretransport'] = 'Layanan penandatanganan dikonfigurasi melalui HTTP biasa. Setiap permintaan penandatanganan membawa kata sandi Basic Auth dan passphrase pejabat penanda tangan dalam bentuk terbaca, sehingga siapa pun yang dapat menyadap segmen jaringan ini bisa mengumpulkannya. Gunakan alamat HTTPS untuk endpoint ini.';
 $string['nik'] = 'NIK penanda tangan';
+$string['nikinvalid'] = 'NIK harus terdiri atas tepat 16 digit angka, tanpa spasi atau karakter lain.';
 $string['niklocked'] = 'NIK tidak dapat diubah karena tautan passphrase untuk penanda tangan ini sudah diterbitkan. Apabila pejabat lain yang harus menandatangani, tambahkan elemen TTE baru untuk pejabat tersebut dan jangan mengubah elemen ini, agar catatan siapa yang menandatangani tetap akurat.';
 $string['nik_help'] = 'NIK (Nomor Induk Kependudukan) pejabat yang sertifikat elektronik terdaftarnya akan dipakai untuk menandatangani sertifikat ini.';
 $string['passphrase'] = 'Passphrase penanda tangan';

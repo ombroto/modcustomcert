@@ -98,6 +98,7 @@ $string['privacy:metadata:preference:signernotice'] = 'When this signing officia
 $string['privacy:path:signedcertificate'] = 'Signed certificates';
 $string['insecuretransport'] = 'The signing service is configured over plain HTTP. Every signing request carries the Basic Auth password and the passphrase of the signing official in readable form, so anyone able to observe this network segment can collect them. Use an HTTPS address for this endpoint.';
 $string['nik'] = 'Signer NIK';
+$string['nikinvalid'] = 'The NIK must be exactly 16 digits, with no spaces or other characters.';
 $string['niklocked'] = 'The NIK is fixed because a passphrase link has already been issued for this signer. If a different official must sign, add a new TTE element for them rather than changing this one, so the record of who signed stays accurate.';
 $string['nik_help'] = 'The NIK (Indonesian national ID number) of the official whose registered electronic certificate will be used to sign this certificate.';
 $string['passphrase'] = 'Signer passphrase';

@@ -50,9 +50,22 @@ class element extends \mod_customcert\element {
             $page = $DB->get_record('customcert_pages', ['id' => $this->get_pageid()], '*', MUST_EXIST);
             // Get the customcert this page belongs to.
             $customcert = $DB->get_record('customcert', ['templateid' => $page->templateid], '*', MUST_EXIST);
-            // Now we can get the issue for this user.
-            $issue = $DB->get_record('customcert_issues', ['userid' => $user->id, 'customcertid' => $customcert->id],
-                '*', IGNORE_MULTIPLE);
+            // The issue the render was asked for, when the caller named one. Without it
+            // this answers with whichever issue the database returns first, and a learner
+            // can hold two issues of the same certificate - customcert_issues has no
+            // unique index on (userid, customcertid) and the issuing task can run twice.
+            // The code printed here identifies the certificate to anybody verifying it, so
+            // naming the wrong issue sends them to a page about a different document, and
+            // once it is signed into a PDF it cannot be corrected.
+            $issue = \mod_customcert\template::current_issue();
+
+            if (!$issue || (int) $issue->customcertid !== (int) $customcert->id
+                    || (int) $issue->userid !== (int) $user->id) {
+                // Now we can get the issue for this user.
+                $issue = $DB->get_record('customcert_issues',
+                    ['userid' => $user->id, 'customcertid' => $customcert->id], '*', IGNORE_MULTIPLE);
+            }
+
             $code = $issue->code;
         }
 
