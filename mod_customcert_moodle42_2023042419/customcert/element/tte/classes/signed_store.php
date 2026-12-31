@@ -61,9 +61,13 @@ class signed_store {
         require_once($CFG->libdir . '/filelib.php');
 
         $files = get_file_storage()->get_area_files($context->id, self::COMPONENT, self::FILEAREA,
-            $issueid, 'itemid', false);
+            $issueid, 'id ASC', false);
 
-        return $files ? reset($files) : null;
+        // The newest, where an ordinary issue has exactly one. Two can exist only if a
+        // store was interrupted between writing the replacement and clearing what it
+        // replaced, and then the newest is the one with the extra signature on it - the
+        // older one is the superseded document the swap was in the middle of removing.
+        return $files ? end($files) : null;
     }
 
     /**
@@ -84,20 +88,58 @@ class signed_store {
         require_once($CFG->libdir . '/filelib.php');
 
         $fs = get_file_storage();
+        $target = clean_filename($filename !== '' ? $filename : 'certificate.pdf');
 
-        // An issue holds exactly one document at a time: each official signs the previous
-        // one's work, so the new version supersedes it rather than joining it.
-        $fs->delete_area_files($context->id, self::COMPONENT, self::FILEAREA, $issueid);
-
-        return $fs->create_file_from_string([
+        // Written first, under a name of its own, and only then does the old document go.
+        // This used to delete the area and then create the file, which is one order of
+        // operations too optimistic: a full disk, a file store that refuses the write, any
+        // exception at all between the two, and the certificate the previous official
+        // signed was gone while the one meant to replace it was never written. There is no
+        // second copy of a signed document anywhere - it cannot be rendered again, and
+        // BSrE will not sign it a second time - so that window had nothing on the far side
+        // of it.
+        $incoming = $fs->create_file_from_string([
             'contextid' => $context->id,
             'component' => self::COMPONENT,
             'filearea' => self::FILEAREA,
             'itemid' => $issueid,
             'filepath' => '/',
-            'filename' => clean_filename($filename !== '' ? $filename : 'certificate.pdf'),
+            // static::, not self::: self:: does not late-static-bind, so a subclass
+            // standing in for this name - which is how the test stages a write that fails -
+            // would never be reached and the test would be watching the real thing while
+            // believing otherwise. The same trap the signing session carries notes about.
+            'filename' => static::incoming_filename(),
             'mimetype' => 'application/pdf',
         ], $content);
+
+        // An issue holds exactly one document at a time: each official signs the previous
+        // one's work, so the new version supersedes it rather than joining it. By here the
+        // replacement is safely written, so the delete can only lose a superseded file.
+        foreach ($fs->get_area_files($context->id, self::COMPONENT, self::FILEAREA, $issueid,
+                'itemid', false) as $file) {
+            if ($file->get_id() != $incoming->get_id()) {
+                $file->delete();
+            }
+        }
+
+        // Last, because a rename onto a name still in use would fail. Everything that held
+        // that name is gone by now.
+        $incoming->rename('/', $target);
+
+        return $incoming;
+    }
+
+    /**
+     * Returns the temporary name a document is written under before it supersedes the old one.
+     *
+     * Random, so that two requests storing for the same issue at once cannot collide on it.
+     * They are not supposed to be able to - signing holds a lock per issue and element -
+     * but a name that only works while that stays true is a trap for whoever changes it.
+     *
+     * @return string
+     */
+    protected static function incoming_filename(): string {
+        return 'incoming-' . random_string(16) . '.pdf';
     }
 
     /**

@@ -289,6 +289,23 @@ class signing_session {
                 $documentid = null;
                 $signed = static::send_to_service($content, $filename,
                     $element->get_signer_info($learner, $passphrase), $documentid);
+
+                // The answer has to be a document carrying one more signature than the one
+                // that was sent. api_client already refuses bytes that are not a signed PDF
+                // at all; this is the other half, and only this half can see it: a service
+                // that echoes the request body back, or hands over a cached copy of the
+                // round before, returns something perfectly valid that nobody signed.
+                // Stored, it would quietly replace the previous official's work with a
+                // document missing their signature, under a row saying signed.
+                //
+                // Thrown rather than returned, so it lands in the catch below with every
+                // other failure of the attempt: the row is written, the event is logged and
+                // the hourly ceiling is charged, because an operation was spent. What is
+                // not done is the storing - the document the previous official signed stays
+                // exactly as it was.
+                if (!signed_pdf::gained_a_signature($content, $signed)) {
+                    throw new service_failure_exception(api_error::service_failure(200, ''));
+                }
             } catch (\moodle_exception $e) {
                 // The error code only. A message can echo back whatever the service chose to
                 // say, and this row outlives the request the passphrase lived in.

@@ -348,16 +348,36 @@ class api_failure_test extends advanced_testcase {
     }
 
     /**
+     * Returns bytes of the shape the service hands back: a complete, signed PDF.
+     *
+     * "%PDF-1.4 signed" is neither, and it only ever passed because the response used to
+     * be judged by its first four bytes and its Content-Type. The tests that drive a
+     * successful answer have to drive a real-shaped one or they are exercising a path the
+     * service's answers never take.
+     *
+     * @param int $signatures how many signatures it carries
+     * @return string
+     */
+    protected function document(int $signatures = 1): string {
+        $pdf = "%PDF-1.4\n" . str_repeat("% padding\n", 128);
+        for ($i = 0; $i < $signatures; $i++) {
+            $pdf .= "/ByteRange [0 1 2 3]\n";
+        }
+
+        return $pdf . "%%EOF\n";
+    }
+
+    /**
      * A signature that works returns the document and spends nothing.
      */
     public function test_a_successful_signature_returns_the_document(): void {
-        answering_api_client::will_answer('%PDF-1.4 signed', 200, 'application/pdf');
+        answering_api_client::will_answer($this->document(), 200, 'application/pdf');
 
         $documentid = null;
         $result = answering_api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER,
             $documentid);
 
-        $this->assertSame('%PDF-1.4 signed', $result);
+        $this->assertSame($this->document(), $result);
         $this->assertNull($documentid);
     }
 
@@ -367,13 +387,13 @@ class api_failure_test extends advanced_testcase {
     public function test_a_document_id_response_is_downloaded(): void {
         answering_api_client::will_answer('{"message":"ok"}', 200, 'application/json',
             ['id_dokumen' => 'DOC-123']);
-        answering_api_client::will_answer('%PDF-1.4 signed', 200, 'application/pdf');
+        answering_api_client::will_answer($this->document(), 200, 'application/pdf');
 
         $documentid = null;
         $result = answering_api_client::sign_pdf('%PDF-1.4 unsigned', 'cert.pdf', self::SIGNER,
             $documentid);
 
-        $this->assertSame('%PDF-1.4 signed', $result);
+        $this->assertSame($this->document(), $result);
         $this->assertSame('DOC-123', $documentid);
         $this->assertCount(2, answering_api_client::$calls);
         $this->assertStringContainsString('/api/sign/download/DOC-123',
@@ -384,7 +404,7 @@ class api_failure_test extends advanced_testcase {
      * A verification the service accepts raises nothing.
      */
     public function test_a_successful_verification_is_quiet(): void {
-        answering_api_client::will_answer('%PDF-1.4 signed', 200, 'application/pdf');
+        answering_api_client::will_answer($this->document(), 200, 'application/pdf');
 
         answering_api_client::verify_passphrase('3175000000000001', self::PASSPHRASE);
 

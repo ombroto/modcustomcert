@@ -44,15 +44,32 @@ class capturing_signing_session extends signing_session {
     public static $throw = null;
 
     /**
+     * @var string|null handed back instead of a signed document, when set.
+     *
+     * For the answers a real service gives when something is wrong with it rather than
+     * with the request: an empty body, a gateway's error page, the request echoed back.
+     * Those arrive as a perfectly ordinary successful response, which is what made them
+     * dangerous, so a test needs to be able to produce one.
+     */
+    public static $answer = null;
+
+    /**
      * Resets the capture between tests.
      */
     public static function reset(): void {
         self::$calls = [];
         self::$throw = null;
+        self::$answer = null;
     }
 
     /**
      * Records the request and answers with a recognisable signed document.
+     *
+     * The answer has to survive the checks a real answer does - a complete PDF carrying
+     * one more signature than the document that was sent - or every test in the suite
+     * would be driving a path the service's real answers never take. It is built by
+     * appending to what it was given, exactly as incremental signing does, so a chain of
+     * officials produces a document whose signature count climbs with the chain.
      *
      * @param string $content the document to sign
      * @param string $filename the certificate filename
@@ -70,6 +87,26 @@ class capturing_signing_session extends signing_session {
 
         $documentid = 'DOC-' . count(self::$calls);
 
-        return 'SIGNED[' . $content . ']';
+        return self::$answer === null ? self::sign_bytes($content) : self::$answer;
+    }
+
+    /**
+     * Returns the document the service would hand back for these bytes.
+     *
+     * Public so a test can say what the stored document ought to be without repeating the
+     * shape of it.
+     *
+     * @param string $content the document that was sent
+     * @return string
+     */
+    public static function sign_bytes(string $content): string {
+        // A base that is already a PDF is extended; anything else is given a document to
+        // be the signature of, so a test that sends a short string still gets a plausible
+        // certificate back rather than a document that fails on its size alone.
+        $base = strncmp($content, '%PDF-', 5) === 0
+            ? $content
+            : "%PDF-1.4\n% SIGNED[" . $content . "]\n" . str_repeat("% padding\n", 128);
+
+        return $base . "\n/ByteRange [0 1 2 3]\n%%EOF\n";
     }
 }

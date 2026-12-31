@@ -110,7 +110,7 @@ class api_client {
         // id_dokumen header and keeps the file for a separate download call. Either way
         // the id is reported back to the caller, which writes it into the signature log.
         $documentid = self::find_document_id($headers);
-        if ($documentid !== null && strpos($response, '%PDF') !== 0) {
+        if ($documentid !== null && !signed_pdf::is_signed($response)) {
             return static::download_signed_pdf($apiurl, $username, $password, $documentid);
         }
 
@@ -461,6 +461,14 @@ class api_client {
      * Pulls the signed PDF bytes out of a TTE service response, whether the
      * service responds with the raw PDF or a JSON payload wrapping it.
      *
+     * The bytes decide, never the Content-Type. This used to return the body whole on the
+     * strength of the header alone, so an empty body, a truncated download or a proxy's
+     * error page served as application/pdf was accepted as the signed certificate - and
+     * then stored over the document the previous official had signed, with a row saying
+     * signed written beside it. signed_pdf says what a document has to look like; what is
+     * refused here reaches the caller as a service failure, which costs the official
+     * nothing and leaves the stored document alone.
+     *
      * @param string $response the raw HTTP response body
      * @param string $contenttype the Content-Type header of the response
      * @param int $httpcode the status that carried this body, for the failure record
@@ -468,7 +476,7 @@ class api_client {
      * @throws service_failure_exception if the response format is not recognised
      */
     protected static function extract_signed_pdf(string $response, string $contenttype, int $httpcode): string {
-        if (strpos($response, '%PDF') === 0 || strpos($contenttype, 'application/pdf') !== false) {
+        if (signed_pdf::is_signed($response)) {
             return $response;
         }
 
@@ -477,7 +485,7 @@ class api_client {
             foreach (['data', 'file', 'result', 'pdf'] as $key) {
                 if (!empty($decoded[$key]) && is_string($decoded[$key])) {
                     $binary = base64_decode($decoded[$key], true);
-                    if ($binary !== false && strpos($binary, '%PDF') === 0) {
+                    if ($binary !== false && signed_pdf::is_signed($binary)) {
                         return $binary;
                     }
                 }
