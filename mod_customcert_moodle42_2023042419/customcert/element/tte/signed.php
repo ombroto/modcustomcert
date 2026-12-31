@@ -57,7 +57,11 @@ if (!$issue) {
     // nothing about the document in their hand.
     $PAGE->set_context(context_system::instance());
     $PAGE->set_url(new moodle_url('/mod/customcert/element/tte/signed.php', ['code' => $code]));
-    $PAGE->set_pagelayout('popup');
+    // The full page, not 'popup': whoever is reading this typed or scanned a code that
+    // matched nothing, and the site's own footer is where the link to the certificate
+    // validation page and the institution's contact details are. A bare page tells them
+    // their document is unknown and then offers them nowhere to go.
+    $PAGE->set_pagelayout('standard');
     $PAGE->set_title(get_string('signednotfound', 'customcertelement_tte'));
     $PAGE->set_heading(get_string('signednotfound', 'customcertelement_tte'));
 

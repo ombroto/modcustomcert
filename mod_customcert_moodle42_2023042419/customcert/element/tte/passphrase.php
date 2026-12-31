@@ -50,7 +50,15 @@ $logout = optional_param('logout', 0, PARAM_BOOL);
 $pageurl = new moodle_url('/mod/customcert/element/tte/passphrase.php', ['token' => $token]);
 $PAGE->set_url($pageurl);
 $PAGE->set_context(context_system::instance());
-$PAGE->set_pagelayout('popup');
+// The ordinary page layout, the same one sign.php uses, so this page carries the site's
+// own header and footer. It was 'popup', which on most themes drops both and leaves the
+// official looking at a bare white page with Moodle's two standard links at the bottom -
+// no way back to the site, and nothing saying which institution asked for their
+// signature. This page is not a popup: an official reaches it from a link in an email and
+// reads it like any other page, and it is where they type the passphrase of their
+// electronic certificate, which is exactly the moment a page should look like the site
+// they trust rather than like a frame that lost its surroundings.
+$PAGE->set_pagelayout('standard');
 $PAGE->set_title(get_string('passphrasepagetitle', 'customcertelement_tte'));
 $PAGE->set_heading(get_string('passphrasepagetitle', 'customcertelement_tte'));
 
