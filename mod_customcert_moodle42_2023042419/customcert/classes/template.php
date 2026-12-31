@@ -222,6 +222,10 @@ class template {
         // Get the page.
         $page = $DB->get_record('customcert_pages', ['id' => $pageid], '*', MUST_EXIST);
 
+        // Deleting a page takes its elements with it, so a page carrying an official is a
+        // way of deleting that official. See has_signed_certificates().
+        $this->refuse_signed_chain_change($this->page_carries_a_signature((int) $page->id));
+
         // The element may have some extra tasks it needs to complete to completely delete itself.
         if ($elements = $DB->get_records('customcert_elements', ['pageid' => $page->id])) {
             foreach ($elements as $element) {
@@ -263,6 +267,10 @@ class template {
 
         // Ensure element exists and delete it.
         $element = $DB->get_record('customcert_elements', ['id' => $elementid], '*', MUST_EXIST);
+
+        // Deleting an official from a signed chain leaves the signatures they applied on
+        // record belonging to nobody. See has_signed_certificates().
+        $this->refuse_signed_chain_change($element->element === 'tte');
 
         // Get an instance of the element class.
         if ($e = \mod_customcert\element_factory::get_element_instance($element)) {
@@ -485,6 +493,15 @@ class template {
 
         $copytotemplateid = $copytotemplate->get_id();
 
+        // Loading a template adds every page and element it has to the destination, which
+        // on a template with signed certificates means adding officials to a chain that
+        // has closed. Refused whole, because there is no part of it that does not.
+        // See has_signed_certificates().
+        if ($copytotemplate->has_signed_certificates()) {
+            throw new \moodle_exception('cannotloadoversignedchain', 'customcert', '',
+                null, 'templateid ' . $copytotemplateid);
+        }
+
         // Get the pages for the template, there should always be at least one page for each template.
         if ($templatepages = $DB->get_records('customcert_pages', ['templateid' => $this->id])) {
             // Loop through the pages.
@@ -525,6 +542,73 @@ class template {
                 \mod_customcert\event\template_updated::create_from_template($copytotemplate)->trigger();
             }
         }
+    }
+
+    /**
+     * Whether any certificate this template has issued carries a signature.
+     *
+     * ---------------------------------------------------------------------------------
+     * TTE RULE - a signed chain is not rearranged
+     * ---------------------------------------------------------------------------------
+     * The officials who signed a certificate signed it in an order the document itself
+     * records, one signature wrapped around the last. A template whose certificates are
+     * signed therefore cannot have its signing chain rearranged: the documents already
+     * delivered cannot be made to agree with a different chain, and the next certificate
+     * issued would close a chain that does not match the ones before it.
+     *
+     * Worse, before this guard existed the editing operations did real damage. Moving a
+     * TTE element to the front made it order 1 for every certificate the template had
+     * ever issued, adding one reopened a chain that had closed, and deleting one left
+     * signatures on record belonging to nobody. The answer to wanting a different chain
+     * is a new template, which leaves what was signed alone.
+     *
+     * The bulk paths are untouched on purpose, as everywhere else in this plugin:
+     * deleting the activity, resetting the course and erasing a learner's data are
+     * deliberate administrative acts with their own confirmation. This guard is only
+     * about editing a live template under signed certificates.
+     *
+     * class_exists() because mod_customcert ships without this subplugin.
+     *
+     * See DEPLOY-TTE.md in the plugin root before upgrading.
+     * ---------------------------------------------------------------------------------
+     *
+     * @return bool false on a site without the subplugin
+     */
+    public function has_signed_certificates(): bool {
+        if (!class_exists('\customcertelement_tte\signing_progress')) {
+            return false;
+        }
+
+        return \customcertelement_tte\signing_progress::template_has_signatures($this->id);
+    }
+
+    /**
+     * Refuses an edit that would rearrange a signing chain that has already been signed.
+     *
+     * Asked of the operation itself rather than of the page that offers it, so a request
+     * posted straight at edit.php is refused the same way the button being absent would
+     * refuse it. See has_signed_certificates() for why.
+     *
+     * @param bool $touchesthechain whether this edit would change which officials sign, or in what order
+     * @throws \moodle_exception when the chain has been signed
+     */
+    protected function refuse_signed_chain_change(bool $touchesthechain): void {
+        if ($touchesthechain && $this->has_signed_certificates()) {
+            throw new \moodle_exception('cannoteditsignedchain', 'customcert', '',
+                null, 'templateid ' . $this->id);
+        }
+    }
+
+    /**
+     * Whether a page of this template carries a TTE signing element.
+     *
+     * @param int $pageid the customcert_pages id
+     * @return bool
+     */
+    protected function page_carries_a_signature(int $pageid): bool {
+        global $DB;
+
+        return $DB->record_exists('customcert_elements', ['pageid' => $pageid, 'element' => 'tte']);
     }
 
     /**
@@ -662,6 +746,15 @@ class template {
 
         // Check that there is an item to move, and an item to swap it with.
         if ($moveitem && !empty($swapitem)) {
+            // Only a move that reorders the chain itself: swapping two decorations on a
+            // signed template changes nothing about who signs, and the signed documents
+            // are never rendered again. Pages are checked because the chain reads pages
+            // first and elements second, so moving a page moves every official on it.
+            $this->refuse_signed_chain_change($itemname == 'page'
+                ? $this->page_carries_a_signature((int) $moveitem->id)
+                    || $this->page_carries_a_signature((int) $swapitem->id)
+                : $moveitem->element === 'tte' || $swapitem->element === 'tte');
+
             $DB->set_field($table, 'sequence', $swapitem->sequence, ['id' => $moveitem->id]);
             $DB->set_field($table, 'sequence', $moveitem->sequence, ['id' => $swapitem->id]);
 

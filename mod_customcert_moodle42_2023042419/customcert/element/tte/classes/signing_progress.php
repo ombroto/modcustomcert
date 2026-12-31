@@ -185,10 +185,11 @@ class signing_progress {
      * Both halves are needed. The stored file alone proves nothing: it may hold only the
      * first official's signature, which is why the file's existence is no longer the mark
      * of a valid certificate. The rows alone prove nothing either: a certificate issued
-     * before the signature table has none, and the code this replaced stored a document
-     * only when the whole chain had succeeded, so a stored file with no rows is finished by
-     * construction. A row set that is complete with the file gone yields null, and the
-     * certificate waits visibly rather than being mailed as a PREVIEW.
+     * before the signature table has none, and a certificate whose chain closed before
+     * somebody added another official to the template no longer counts to the full chain.
+     * Both of those are what customcert_tte_issue records, written once when the chain
+     * closes and never rewritten. A row set that is complete with the file gone yields
+     * null, and the certificate waits visibly rather than being mailed as a PREVIEW.
      *
      * @param \context $context the certificate activity context
      * @param int $templateid the customcert_templates id
@@ -201,7 +202,10 @@ class signing_progress {
             return null;
         }
 
-        if (self::is_complete($templateid, $issueid) || self::is_legacy_complete($context, $issueid)) {
+        // The marker first. A chain that has closed stays closed whatever the template is
+        // changed to afterwards, and a certificate signed before the signature table
+        // existed has no rows for is_complete() to count.
+        if (issue_state::is_complete($issueid) || self::is_complete($templateid, $issueid)) {
             return $stored;
         }
 
@@ -229,6 +233,53 @@ class signing_progress {
      */
     public static function is_legacy_complete(\context $context, int $issueid): bool {
         return issue_state::is_legacy_complete($issueid);
+    }
+
+    /**
+     * Tells whether any certificate this template has issued carries a signature.
+     *
+     * Asked before the template's signing chain is edited. A template whose certificates
+     * are signed cannot have that chain rearranged: the officials who signed did so in an
+     * order the document records, and the certificates already delivered cannot be made to
+     * agree with a different one. The answer to wanting a different chain is a new
+     * template, which leaves what was signed alone.
+     *
+     * A signature awaiting its document counts. It was applied at the service and the only
+     * thing missing is the file.
+     *
+     * @param int $templateid the customcert_templates id
+     * @return bool
+     */
+    public static function template_has_signatures(int $templateid): bool {
+        global $DB;
+
+        $params = [
+            'templateid' => $templateid,
+            'signed' => signature_log::STATUS_SIGNED,
+            'awaiting' => signature_log::STATUS_AWAITING_DOWNLOAD,
+        ];
+
+        $signed = "SELECT 1
+                     FROM {" . signature_log::TABLE . "} sig
+                     JOIN {customcert_issues} ci ON ci.id = sig.issueid
+                     JOIN {customcert} c ON c.id = ci.customcertid
+                    WHERE c.templateid = :templateid
+                      AND sig.status IN (:signed, :awaiting)";
+
+        if ($DB->record_exists_sql($signed, $params)) {
+            return true;
+        }
+
+        // And the certificates finished before any of that was recorded: they have a
+        // marker and no rows, and they are the ones whose chain cannot be reconstructed
+        // from anything at all.
+        $marked = "SELECT 1
+                     FROM {" . issue_state::TABLE . "} st
+                     JOIN {customcert_issues} ci ON ci.id = st.issueid
+                     JOIN {customcert} c ON c.id = ci.customcertid
+                    WHERE c.templateid = :templateid AND st.completed = 1";
+
+        return $DB->record_exists_sql($marked, ['templateid' => $templateid]);
     }
 
     /**

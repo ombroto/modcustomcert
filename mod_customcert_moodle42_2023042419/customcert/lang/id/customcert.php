@@ -34,6 +34,8 @@
 // Not on the public page, and not a string the pack will ever carry: it is this
 // plugin's own. It is what an administrator is told when the bin icon is withheld from a
 // signed certificate, and English there is read by staff who work in Indonesian.
+$string['cannoteditsignedchain'] = 'Templat sertifikat ini sudah memiliki sertifikat yang ditandatangani, sehingga pejabat penanda tangan dan urutan penandatanganannya tidak dapat diubah lagi. Dokumen yang sudah ditandatangani merekam urutan itu dan tidak bisa disesuaikan dengan urutan lain. Buat templat baru untuk susunan yang baru; sertifikat yang sudah ditandatangani tidak akan terganggu.';
+$string['cannotloadoversignedchain'] = 'Templat sertifikat ini sudah memiliki sertifikat yang ditandatangani, sehingga templat lain tidak dapat dimuat ke atasnya. Memuat templat akan menambahkan pejabat penanda tangan pada rantai yang sudah ditutup. Buat templat baru saja.';
 $string['deleteissuesigned'] = 'Sertifikat ini sudah ditandatangani secara elektronik dan tidak dapat dihapus lagi. Dokumen yang sudah ditandatangani tidak bisa dibuat ulang.';
 
 $string['verified'] = 'Terverifikasi';

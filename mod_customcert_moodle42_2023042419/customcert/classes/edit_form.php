@@ -52,6 +52,53 @@ class edit_form extends \moodleform {
     protected $numpages = 1;
 
     /**
+     * @var bool|null Whether this template's certificates have been signed; read once.
+     */
+    protected $signedchain = null;
+
+    /**
+     * @var bool Whether the notice about a signed chain has been placed on the form.
+     */
+    protected $saidsigned = false;
+
+    /**
+     * Whether a certificate of this template has already been signed.
+     *
+     * The icons that would rearrange the signing chain are not drawn when it has. The
+     * refusal itself is in \mod_customcert\template, which is what a request posted
+     * straight at edit.php meets; this only keeps the operator from being invited to try.
+     *
+     * See DEPLOY-TTE.md in the plugin root before upgrading.
+     *
+     * @return bool
+     */
+    protected function chain_is_signed(): bool {
+        if ($this->signedchain === null) {
+            $this->signedchain = false;
+
+            if ($this->tid && class_exists('\customcertelement_tte\signing_progress')) {
+                $this->signedchain =
+                    \customcertelement_tte\signing_progress::template_has_signatures((int) $this->tid);
+            }
+        }
+
+        return $this->signedchain;
+    }
+
+    /**
+     * Whether a page of this template carries a signing element.
+     *
+     * @param int $pageid the customcert_pages id
+     * @return bool
+     */
+    protected function page_carries_a_signature(int $pageid): bool {
+        global $DB;
+
+        return $pageid
+            && $DB->record_exists('customcert_elements', ['pageid' => $pageid, 'element' => 'tte']);
+    }
+
+    /**
      * Form definition.
      */
     public function definition() {
@@ -206,14 +253,28 @@ class edit_form extends \moodleform {
         $editelementlink = '/mod/customcert/edit_element.php';
         $editelementlinkparams = ['tid' => $this->tid, 'sesskey' => sesskey()];
 
+        // A signed chain cannot be rearranged, so the arrows and bins that would rearrange
+        // it are not offered. Only those: the page's size and margins, an element's
+        // position and the elements that do not sign are all still editable, because none
+        // of them touches a document that has already been signed.
+        $signed = $this->chain_is_signed();
+        $pagesigns = $signed && $this->page_carries_a_signature((int) $page->id);
+
+        // Said once, not once per page.
+        if ($signed && !$this->saidsigned) {
+            $mform->addElement('html', $OUTPUT->notification(
+                get_string('cannoteditsignedchain', 'customcert'), 'info', false));
+            $this->saidsigned = true;
+        }
+
         // Place the ordering arrows.
         // Only display the move up arrow if it is not the first.
-        if ($page->sequence > 1) {
+        if ($page->sequence > 1 && !$signed) {
             $url = new \moodle_url($editlink, $editlinkparams + ['action' => 'pmoveup', 'aid' => $page->id]);
             $mform->addElement('html', $OUTPUT->action_icon($url, new \pix_icon('t/up', get_string('moveup'))));
         }
         // Only display the move down arrow if it is not the last.
-        if ($page->sequence < $this->numpages) {
+        if ($page->sequence < $this->numpages && !$signed) {
             $url = new \moodle_url($editlink, $editlinkparams + ['action' => 'pmovedown', 'aid' => $page->id]);
             $mform->addElement('html', $OUTPUT->action_icon($url, new \pix_icon('t/down', get_string('movedown'))));
         }
@@ -262,13 +323,19 @@ class edit_form extends \moodleform {
                     'action' => 'edit']);
                 $icons = $OUTPUT->action_icon($link, new \pix_icon('t/edit', get_string('edit')), null,
                     ['class' => 'action-icon edit-icon']);
-                // Link to delete the element.
-                $link = new \moodle_url($editlink, $editlinkparams + ['action' => 'deleteelement',
-                    'aid' => $element->id]);
-                $icons .= $OUTPUT->action_icon($link, new \pix_icon('t/delete', get_string('delete')), null,
-                    ['class' => 'action-icon delete-icon']);
-                // Now display any moving arrows if they are needed.
-                if ($numelements > 1) {
+                // Link to delete the element. Not for a signing official once the chain has
+                // been signed: the signatures they applied would be left on record
+                // belonging to nobody.
+                if (!($signed && $element->element === 'tte')) {
+                    $link = new \moodle_url($editlink, $editlinkparams + ['action' => 'deleteelement',
+                        'aid' => $element->id]);
+                    $icons .= $OUTPUT->action_icon($link, new \pix_icon('t/delete', get_string('delete')), null,
+                        ['class' => 'action-icon delete-icon']);
+                }
+                // Now display any moving arrows if they are needed. Never on a page that
+                // carries an official once the chain has been signed: every swap on such a
+                // page can move the officials' turn.
+                if ($numelements > 1 && !$pagesigns) {
                     // Only display the move up arrow if it is not the first.
                     $moveicons = '';
                     if ($element->sequence > 1) {

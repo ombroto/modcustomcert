@@ -299,6 +299,45 @@ The chain order itself is still read from the template, by
 whose turn it is next; what it can no longer do is destroy a signature that has already
 been applied.
 
+## A chain that has closed stays closed
+
+Completeness is read from the template as it stands now - every official it names has
+signed - and that reading is right for a certificate nobody has finished. It was wrong for
+one that was finished weeks ago: adding an official to the template made every delivered
+certificate incomplete again. The learner's copy went back to carrying **BELUM
+DITANDATANGANI SECARA ELEKTRONIK**, their email was held again, and the new official was
+asked to sign a document already in their hands.
+
+`signing_session::finish_signature()` now calls `issue_state::mark_complete()` the moment a
+chain closes, and `signing_progress::completed_document()` reads the marker first. That one
+method is what the learner's download, the certificate email, `element/tte/signed.php` and
+the public verification page all ask, so the four cannot disagree.
+
+### And the editing operations are refused
+
+| Operation | What now happens on a template with signed certificates |
+|---|---|
+| move a TTE element, or any element sharing its page | refused: `cannoteditsignedchain` |
+| move a page carrying a TTE element, or the page it would swap with | refused |
+| delete a TTE element | refused |
+| delete a page carrying a TTE element | refused |
+| load another template over it | refused: `cannotloadoversignedchain` |
+| add another TTE element | refused on the element form: `cannotaddsignedchain` |
+| everything else - page size, margins, an element's position, elements that do not sign | allowed, because a signed document is never rendered again |
+
+The refusals are in `classes/template.php` (`has_signed_certificates()` and
+`refuse_signed_chain_change()`) and in `element/tte/classes/element.php`, not in the page
+that draws the buttons, so a request posted straight at `edit.php` meets the same answer.
+`classes/edit_form.php` additionally stops drawing those icons and says once why.
+
+**The bulk paths are untouched**, as everywhere else here: deleting the activity,
+resetting the course and erasing a learner's data are deliberate administrative acts with
+their own confirmation.
+
+A template restored from a backup, or one edited before this version, can still arrive with
+an extra official already in place. The marker is what holds the line there - the delivered
+certificate stays complete and the extra official is never offered it.
+
 ## What happens if you upgrade over them
 
 **Installing a stock or newer `mod_customcert` overwrites all of them and silently

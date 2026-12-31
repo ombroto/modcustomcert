@@ -130,15 +130,20 @@ final class template_change_test extends advanced_testcase {
     public function test_an_element_added_to_the_front_extends_the_document(): void {
         global $DB;
 
-        $fixture = $this->build_issued_certificate(1);
+        // Two officials, one of whom has signed: the chain is open, so an official added
+        // to it is still asked to sign. A chain that has closed is a different matter and
+        // frozen_chain_test is where that lives.
+        $fixture = $this->build_issued_certificate(2);
 
         $this->assertTrue($this->sign_as($fixture, 0)->signed);
         $afterfirst = signed_store::get($fixture->context, $fixture->issueid)->get_content();
 
-        // A third official added to the template, first in the chain.
+        // Another official added to the template, first in the chain.
         $pageid = (int) $DB->get_field('customcert_elements', 'pageid',
             ['id' => $fixture->elementids[0]], MUST_EXIST);
-        $DB->set_field('customcert_elements', 'sequence', 2, ['id' => $fixture->elementids[0]]);
+        foreach ($fixture->elementids as $index => $elementid) {
+            $DB->set_field('customcert_elements', 'sequence', $index + 2, ['id' => $elementid]);
+        }
         $newelement = (int) $DB->insert_record('customcert_elements', (object) [
             'pageid' => $pageid,
             'name' => 'TTE added later',

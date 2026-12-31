@@ -120,6 +120,7 @@ $string['passphrasestatus'] = 'Passphrase status';
 $string['passphrasestatus_help'] = 'The signing official supplies their own passphrase through the link shown here, so it never passes through the person designing this certificate. The passphrase is never stored: it is checked against the signing service and then discarded, and the official supplies it again each time they sign. The link has an expiry date, but keeps working after a passphrase has been accepted, because it is also how the official reaches their signing queue.';
 $string['passphrasetemplate'] = 'Certificate template:';
 $string['passphraseverifiedon'] = 'Verified - {$a}';
+$string['cannotaddsignedchain'] = 'This template already has signed certificates, so another signing official cannot be added. Adding one would reopen every certificate that has already been signed and ask for a signature on a document learners are already holding. Create a new template for the new chain.';
 $string['certificatepreview'] = 'Certificate preview';
 $string['pluginname'] = 'TTE (electronic signature)';
 $string['previewcertificatealt'] = 'Certificate preview';

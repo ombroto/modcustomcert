@@ -218,11 +218,35 @@ class element extends \mod_customcert\element {
     protected function get_template_contextid(): int {
         global $DB;
 
-        $templateid = $DB->get_field('customcert_pages', 'templateid',
-            ['id' => $this->get_pageid()], MUST_EXIST);
-
         return (int) $DB->get_field('customcert_templates', 'contextid',
-            ['id' => $templateid], MUST_EXIST);
+            ['id' => $this->get_templateid()], MUST_EXIST);
+    }
+
+    /**
+     * Returns the template this element belongs to, through its page.
+     *
+     * @return int the customcert_templates id
+     */
+    protected function get_templateid(): int {
+        global $DB;
+
+        return (int) $DB->get_field('customcert_pages', 'templateid',
+            ['id' => $this->get_pageid()], MUST_EXIST);
+    }
+
+    /**
+     * Whether a certificate of this element's template has already been signed.
+     *
+     * A new official cannot be added to a chain that has closed: the certificates already
+     * delivered were signed by the officials the template named then, in the order the
+     * document records, and they cannot be made to agree with a longer chain. Adding one
+     * used to reopen every certificate the template had issued and put them back into a
+     * queue. The answer is a new template; see \mod_customcert\template.
+     *
+     * @return bool
+     */
+    protected function template_is_signed(): bool {
+        return signing_progress::template_has_signatures($this->get_templateid());
     }
 
     /**
@@ -236,6 +260,13 @@ class element extends \mod_customcert\element {
      * @return bool|int whatever the parent reports
      */
     public function save_form_elements($data) {
+        // Belt and braces behind validate_form_elements(): nothing reaches here but a
+        // validated form, and a new official on a signed chain must not get through by
+        // some other door either. See template_is_signed().
+        if (empty($this->get_id()) && $this->template_is_signed()) {
+            throw new \moodle_exception('cannotaddsignedchain', 'customcertelement_tte');
+        }
+
         $result = parent::save_form_elements($data);
 
         $this->persist_signer_user($data);
@@ -296,6 +327,17 @@ class element extends \mod_customcert\element {
         // Zero is not allowed for either: a box with no size cannot hold a signature.
         $errors += \mod_customcert\element_helper::validate_form_element_width($data, false);
         $errors += \mod_customcert\element_helper::validate_form_element_height($data, false);
+
+        // A new official on a template whose certificates are already signed. Reported as
+        // a form error rather than thrown, because the operator is standing in front of
+        // the form and the thing they need is the sentence telling them to make a new
+        // template. An existing element is left editable: changing its position or its
+        // display has no effect on a document that was already signed.
+        if (empty($this->get_id()) && $this->template_is_signed()) {
+            $errors['name'] = get_string('cannotaddsignedchain', 'customcertelement_tte');
+
+            return $errors;
+        }
 
         // The real gate on the signing account. The check button beside the field is a
         // convenience the operator can walk straight past, so the account is resolved

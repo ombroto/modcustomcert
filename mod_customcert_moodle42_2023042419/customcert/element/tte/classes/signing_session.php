@@ -530,6 +530,14 @@ class signing_session {
         // chain looking partial and the learner's mail never sent.
         $complete = signing_progress::is_complete((int) $templaterecord->id, $issueid);
         if ($complete) {
+            // Written down before the mail is queued, and never rewritten afterwards. A
+            // certificate that was finished, delivered and relied upon does not become
+            // unsigned because somebody added an official to the template next month: the
+            // chain it closed is the chain it closed. Without this it reopened, re-entered
+            // a queue, and asked for a signature on a document already in the learner's
+            // hands. See issue_state.
+            issue_state::mark_complete($issueid);
+
             // The certificate the learner was promised now exists, so the mail the
             // issue task held back is queued here - the only moment anything can know
             // the chain has closed.

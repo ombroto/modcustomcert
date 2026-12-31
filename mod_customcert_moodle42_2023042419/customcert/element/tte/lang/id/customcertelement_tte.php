@@ -124,6 +124,7 @@ $string['passphrasestatus'] = 'Status passphrase';
 $string['passphrasestatus_help'] = 'Pejabat penanda tangan memasukkan sendiri passphrase-nya melalui tautan yang ditampilkan di sini, sehingga passphrase tidak pernah melewati perancang sertifikat ini. Passphrase tidak pernah disimpan: passphrase diperiksa ke layanan penandatanganan lalu dibuang, dan pejabat memasukkannya kembali setiap kali menandatangani. Tautan tersebut punya masa berlaku, tetapi tetap berfungsi setelah sebuah passphrase diterima, karena tautan itu juga jalan pejabat menuju antrean penandatanganannya.';
 $string['passphrasetemplate'] = 'Templat sertifikat:';
 $string['passphraseverifiedon'] = 'Terverifikasi - {$a}';
+$string['cannotaddsignedchain'] = 'Templat ini sudah memiliki sertifikat yang ditandatangani, sehingga pejabat penanda tangan lain tidak dapat ditambahkan. Menambahkan pejabat akan membuka kembali setiap sertifikat yang sudah ditandatangani dan meminta tanda tangan pada dokumen yang sudah dipegang peserta. Buat templat baru untuk rantai yang baru.';
 $string['certificatepreview'] = 'Pratinjau sertifikat';
 $string['pluginname'] = 'TTE (tanda tangan elektronik)';
 $string['previewcertificatealt'] = 'Pratinjau sertifikat';
